@@ -23,13 +23,16 @@ A two-player co-op fork of the single-player game (`two-player/game.js` is an in
 - **Score / combo / graze charge are shared** (the combo breaks when either player is hit); the results screen breaks out each player's kills and grazes
 - **3 lives each**: when one ship goes down the other continues; the run ends when both are out
 - Spawn density is compensated for doubled firepower (`CONFIG.duo.spawnMul`); the high score board is separate from single-player
-- Touch is not supported in two-player mode; future single-player updates must be ported to this copy manually
+- Touch is not supported in two-player mode; future single-player updates must be ported to this copy manually (the upgraded visuals and multiple backgrounds below have **not** been ported yet — two-player still uses the old look)
 
 ---
 
 ## ✨ Features
 
-- **Pure canvas drawing**: planes, enemies, bullets and explosions are all drawn with Canvas paths/polygons — zero image assets
+- **Pure canvas drawing**: every visual is drawn with Canvas paths and pre-rendered as sprites — zero image assets; rendered at the actual on-screen resolution so it stays crisp on high-DPI screens and enlarged windows
+- **Detailed ships**: the player ship, 5 enemy types and 3 bosses are fully redrawn — layered armor, canopy highlights, engine flames, nav lights; bosses add live parts (the flagship's chasing strip lights and muzzle flashes, the ring fortress's counter-rotating armor rings and arcs, the ramer's neon wing edges and dash afterimages) and smoke/fire battle damage at low HP
+- **Six backgrounds**: deep-space nebula / moonlit ocean / neon city / lava rifts / arctic ice / asteroid belt — every boss you defeat warps you to the next one (speed lines + cross-fade), looping onward
+- **Juicy effects**: shockwaves, sparks, spinning debris and smoke; a WARNING banner when a boss arrives; the boss bar has a damage-lag trail and phase ticks
 - **Fair dual control**: keyboard and mouse/touch move at the same capped speed; the player's hitbox is a tiny "core" far smaller than the ship, so wing/nose grazes don't kill you
 - **5-level firepower**: single → twin → 3-way → 4-way spread → 5-way wide spread; power decays over time to keep pickups meaningful
 - **Wingman (option) system**: extra P pickups at max power convert into wingmen (up to 2) that trail your ship and fire alongside it; further picks give bonus score; all wingmen are destroyed when you get hit
@@ -125,6 +128,8 @@ airplane/
 |---------|----------------|
 | `CONFIG` | every tunable value (sizes / speeds / odds / HP / BPM…) lives here |
 | `ENEMY_TYPES` / `POWERUP_TYPES` / `FIRE_PATTERNS` / `FORMATIONS` | enemy / pickup / firepower / formation data |
+| `GFX` | drawing helpers and pre-rendered assets (ship sprites / boss art / glows / flames) |
+| `BACKGROUND` | the 6 background themes (pre-rendered layers, looping scroll, cross-fade switching) |
 | `AUDIO` | Web Audio SFX synthesis + dual-track BGM scheduler |
 | `INPUT` | unified keyboard / mouse / multi-touch input |
 | `STATE` | state machine (MENU / PLAYING / PAUSED / GAMEOVER) |
@@ -147,6 +152,8 @@ All values live in the `CONFIG` object at the top of `game.js` — adjust game f
 - `boss.firstScore` / `gapScore` / `gapStep` — boss threshold and its per-level widening gap
 - `skills.shieldDuration` / `bombDamage` — skill strength
 - `player.hurtShieldDuration` / `hurtShake` — mercy shield duration and hit shake strength
+- `gfx.maxPixelRatio` — rendering sharpness cap (drop to 1 if a low-end device stutters)
+- `background.fadeFrames` — cross-fade length when the background changes after a boss
 - `BGM_BPM` / `FLAG_BPM` / `RING_BPM` / `RAM_BPM` — per-track tempo
 
 Adding content (new enemies, bullet patterns, pickups) is just a new entry in the relevant data table plus a branch where needed.
