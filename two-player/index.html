@@ -11,6 +11,9 @@
   <div id="game-wrap">
     <canvas id="game" width="480" height="720"></canvas>
   </div>
+  <!-- 须按此顺序加载（经典 script，file:// 直接打开也可用）。前两个与单人版共用同一份文件：绘图工具与造型 → 背景主题 → 游戏逻辑 -->
+  <script src="../gfx.js"></script>
+  <script src="../backgrounds.js"></script>
   <script src="game.js"></script>
 </body>
 </html>

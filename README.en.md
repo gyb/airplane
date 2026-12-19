@@ -14,7 +14,7 @@ A vertical-scrolling shoot-'em-up built from scratch with **HTML5 Canvas + vanil
 
 [Play online](https://gyb.github.io/airplane/two-player/) · open `two-player/index.html` locally
 
-A two-player co-op fork of the single-player game (`two-player/game.js` is an independent copy — the single-player version is untouched):
+A two-player co-op fork of the single-player game (the game logic in `two-player/game.js` is an independent copy; ship art, backgrounds and the other drawing code are shared with the single-player version through `gfx.js` / `backgrounds.js`, so both versions look the same):
 
 - **P1 keyboard**: arrows / WASD to move, `Space` / `X` to bomb (blue ship)
 - **P2 mouse**: pointer-follow movement, left-click to bomb (silver ship)
@@ -119,12 +119,12 @@ airplane/
 ├── gfx.js          # drawing helpers + pre-rendered sprites + ship / bullet / pickup art
 ├── backgrounds.js  # the 6 background themes and switching
 ├── game.js         # game logic, entities, HUD
-└── two-player/     # two-player mode (an independent fork of game.js, self-contained)
+└── two-player/     # two-player mode (independent logic; drawing shared from ../gfx.js and ../backgrounds.js)
     ├── index.html
     └── game.js
 ```
 
-The drawing code lives in two standalone files. They hold no game state and only receive the canvas and config from `game.js` at startup:
+The drawing code lives in two standalone files. They hold no game state and only receive the canvas and config at startup from `game.js` (`two-player/game.js` for two-player mode), so both versions share them:
 
 | File | Responsibility |
 |------|----------------|

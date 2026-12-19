@@ -2,7 +2,7 @@
  * 飞机大战 —— 绘图工具与机体造型（gfx.js）
  * 纯 Canvas 路径绘制、无外部资源。两部分内容：
  *   绘图工具   绘制缩放（DPR）、颜色 / 路径工具、柔光、喷焰、预渲染精灵（spr / blit）与精灵分组、离屏图层
- *   造型       玩家机 / 僚机 / 弹幕 / 道具的预渲染精灵，敌机造型表 ENEMY_ART、Boss 造型表 BOSS_ART
+ *   造型       玩家机（playerSprite(skin) 可换涂装）/ 僚机 / 弹幕 / 道具的预渲染精灵，敌机造型表 ENEMY_ART、Boss 造型表 BOSS_ART
  *
  * 不持有游戏状态：只依赖 game.js 启动时经 GFX.init() 注入的画布 / 逻辑尺寸 / 配置 / 类型表
  * （敌机与道具的尺寸、配色在类型表里）。须先于 backgrounds.js、game.js 加载；
@@ -185,21 +185,29 @@
     }
   }
 
-  // ---- 玩家机：蓝白涂装喷气战机（机头朝上）。w/h 取自 CONFIG.player ----
-  function playerSprite() {
-    const B = '#4aa3ff'; // 机身蓝
-    return spr('player', CONFIG.player.width, CONFIG.player.height, 10, (c) => {
-      const wing = (p) => plate(c, mirror(p), '#2f78cc', 1.2);
+  // ---- 玩家机涂装：机身明暗与描边由 body 推算，机翼取 wing；edge 翼前缘高光、stripe 翼面识别条、
+  //      intake 进气口、glass 座舱玻璃渐变（上 → 下）与描边、engine 尾喷口辉光；flame 喷焰与 bullet 主弹
+  //      供调用方按涂装取用。缺省即单人版的蓝白涂装；精灵按 key 缓存，换涂装时 key 不能重复 ----
+  const playerSkin = {
+    key: 'blue', body: '#4aa3ff', wing: '#2f78cc', edge: 'rgba(190,228,255,0.8)', stripe: '#9fd8ff', intake: '#12305a',
+    glass: ['#f4fbff', '#7cc4ff', '#1d5ba8', '#0c2b52'], engine: '#5ec8ff', flame: '#4aa3ff', bullet: '#ffe066'
+  };
+
+  // ---- 玩家机：喷气战机（机头朝上）。w/h 取自 CONFIG.player；skin 缺省为蓝白涂装 ----
+  function playerSprite(skin = playerSkin) {
+    const B = skin.body; // 机身主色
+    return spr('player:' + skin.key, CONFIG.player.width, CONFIG.player.height, 10, (c) => {
+      const wing = (p) => plate(c, mirror(p), skin.wing, 1.2);
       wing([2.5, -4, 21, 13, 21, 16.5, 4, 17.5]);            // 主翼（后掠三角翼）
       wing([2, 13.5, 11, 24.5, 9.5, 25, 2, 19.5]);           // 尾翼
       wing([2, -13, 11.5, -5.5, 10, -3.5, 2.5, -8]);         // 鸭翼
       // 翼面细节：前缘高光 + 斜向识别条（左右各一）
       for (const sgn of [1, -1]) {
-        line(c, sgn * 2.5, -4, sgn * 21, 13, 'rgba(190,228,255,0.8)', 1);
+        line(c, sgn * 2.5, -4, sgn * 21, 13, skin.edge, 1);
         poly(c, [sgn * 6, 4.5, sgn * 18, 13.2, sgn * 18, 14.6, sgn * 6, 6.4]);
-        c.fillStyle = '#9fd8ff'; c.fill();
+        c.fillStyle = skin.stripe; c.fill();
         // 进气口
-        c.fillStyle = '#12305a'; c.fillRect(sgn > 0 ? 4.8 : -7.4, -1, 2.6, 10);
+        c.fillStyle = skin.intake; c.fillRect(sgn > 0 ? 4.8 : -7.4, -1, 2.6, 10);
       }
       // 机身（圆柱明暗：受光侧亮、背光侧暗）
       const g = c.createLinearGradient(-6, 0, 6, 0);
@@ -212,13 +220,13 @@
       // 座舱盖：玻璃渐变 + 高光点
       c.save(); c.translate(0, -9); c.scale(1, 2.1);
       const cg = c.createLinearGradient(0, -3, 0, 3);
-      cg.addColorStop(0, '#f4fbff'); cg.addColorStop(0.5, '#7cc4ff'); cg.addColorStop(1, '#1d5ba8');
+      cg.addColorStop(0, skin.glass[0]); cg.addColorStop(0.5, skin.glass[1]); cg.addColorStop(1, skin.glass[2]);
       dot(c, 0, 0, 3, cg);
-      c.beginPath(); c.arc(0, 0, 3, 0, Math.PI * 2); c.lineWidth = 0.8; c.strokeStyle = '#0c2b52'; c.stroke();
+      c.beginPath(); c.arc(0, 0, 3, 0, Math.PI * 2); c.lineWidth = 0.8; c.strokeStyle = skin.glass[3]; c.stroke();
       c.restore();
       c.beginPath(); c.ellipse(-0.9, -12, 0.9, 1.9, 0, 0, Math.PI * 2); c.fillStyle = 'rgba(255,255,255,0.85)'; c.fill();
       // 双发尾喷口
-      for (const sgn of [1, -1]) { dot(c, sgn * 2.6, 20.5, 2.6, '#1b2733'); dot(c, sgn * 2.6, 20.8, 1.5, '#5ec8ff'); }
+      for (const sgn of [1, -1]) { dot(c, sgn * 2.6, 20.5, 2.6, '#1b2733'); dot(c, sgn * 2.6, 20.8, 1.5, skin.engine); }
     });
   }
 
@@ -657,8 +665,8 @@
     // 绘图工具
     clamp, rand, tint, poly, mirror, plate, line, dot, drawGlow, spr, whiteOf, blit, puffSprite, flame,
     makeLayer, scrollLayer, putSprite,
-    // 造型
-    playerSprite, optionSprite, boltSprite, ebSprite, powerupSprite, enemySprite,
+    // 造型（playerSkin = 缺省涂装，playerSprite(skin) 换涂装）
+    playerSkin, playerSprite, optionSprite, boltSprite, ebSprite, powerupSprite, enemySprite,
     ENEMY_ART, BOSS_ART, bossCore
   };
 })();

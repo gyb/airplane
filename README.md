@@ -14,7 +14,7 @@
 
 [在线试玩](https://gyb.github.io/airplane/two-player/) · 本地打开 `two-player/index.html`
 
-在单人版基础上 fork 的双人合作变体（`two-player/game.js` 独立副本，与单人版互不影响）：
+在单人版基础上 fork 的双人合作变体（游戏逻辑是 `two-player/game.js` 独立副本；机体、背景等绘图直接共用单人版的 `gfx.js` / `backgrounds.js`，画面一致）：
 
 - **P1 键盘**：方向键 / WASD 移动，`Space` / `X` 炸弹（蓝色机）
 - **P2 鼠标**：移动跟随，左键炸弹（银白机）
@@ -119,12 +119,12 @@ airplane/
 ├── gfx.js          # 绘图工具 + 预渲染精灵 + 机体 / 弹幕 / 道具造型
 ├── backgrounds.js  # 6 套背景主题与切换管理
 ├── game.js         # 游戏逻辑、实体、HUD
-└── two-player/     # 双人版（fork 自 game.js 的独立副本，自带全部代码）
+└── two-player/     # 双人版（逻辑为独立副本；绘图共用上级目录的 gfx.js / backgrounds.js）
     ├── index.html
     └── game.js
 ```
 
-绘图部分是两个独立文件，不涉及游戏状态，只靠 `game.js` 启动时注入画布和配置：
+绘图部分是两个独立文件，不涉及游戏状态，只靠 `game.js`（双人版是 `two-player/game.js`）启动时注入画布和配置，单人版与双人版共用：
 
 | 文件 | 职责 |
 |------|------|

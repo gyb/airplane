@@ -4,16 +4,20 @@
  * 规则：分数/连击/擦弹攒槽全队共享（个人贡献结算展示）；生命各 3 条、全灭才结束；
  *       敌机与 Boss 瞄准最近的存活玩家；道具谁碰到归谁；无友军伤害；不支持触屏。
  *
+ * 绘图工具、机体造型与背景主题与单人版共用，在上级目录的 gfx.js / backgrounds.js 里（须先于本文件加载，接口见各自文件末尾）；
+ * 各实体的 draw()、粒子、HUD 与菜单仍在本文件——它们画的是游戏状态。
  * 结构分区：
- *   CONFIG     游戏参数集中配置
+ *   CONFIG      游戏参数集中配置
  *   ENEMY_TYPES 敌机类型定义（血量/速度/火力/分数/配色）
- *   SETUP      画布与上下文
- *   INPUT      双人输入（P1 键盘 / P2 鼠标，暂停与静音为全局键）
- *   STATE      游戏状态机（MENU / PLAYING / GAMEOVER）
- *   ENTITY     Player ×2 / Bullet / Option / Enemy / EnemyBullet / PowerUp / Boss
- *   UPDATE     每帧逻辑更新
- *   RENDER     每帧绘制
- *   LOOP       requestAnimationFrame 主循环
+ *   SETUP       画布与上下文、通用工具、绘图模块接入
+ *   AUDIO       WebAudio 合成音效 + BGM
+ *   INPUT       双人输入（P1 键盘 / P2 鼠标，暂停与静音为全局键）
+ *   STATE       游戏状态机（MENU / PLAYING / PAUSED / GAMEOVER）
+ *   ENTITY      Player ×2 / Bullet / Option / Enemy / EnemyBullet / PowerUp / Boss
+ *   EFFECTS     飘字 / 爆炸 / 命中火花 / 粒子绘制
+ *   UPDATE      每帧逻辑更新
+ *   RENDER      每帧绘制（HUD / 菜单 / 结算）
+ *   LOOP        requestAnimationFrame 主循环
  */
 (() => {
   'use strict';
@@ -97,6 +101,12 @@
     },
     duo: {
       spawnMul: 0.78      // 双人火力约为单人两倍，刷怪间隔整体乘此系数（<1 = 更密）补偿难度
+    },
+    background: {
+      fadeFrames: 110     // 击败 Boss 后新旧背景交叉淡入的时长（帧，60fps 基准；帧累计 → 暂停安全）
+    },
+    gfx: {
+      maxPixelRatio: 2    // 绘制精度上限（每逻辑像素的设备像素数，下限 1；高分屏更锐利，低配设备卡顿可调回 1）
     }
   };
 
@@ -289,6 +299,32 @@
     for (const f of pool) { r -= f.weight; if (r <= 0) { pick = f; break; } }
     for (const m of pick.make()) pendingSpawns.push(m);
   }
+
+  // ================= 绘图模块接入（gfx.js / backgrounds.js）=================
+  // 两个模块各是独立 IIFE、只暴露 window.GFX / window.BG，须先于本文件加载（经典 script：file:// 双击可开）。
+  // 它们不持有游戏状态，只靠这里注入的画布 / 尺寸 / 配置（背景模块另需飘字函数做切换提示）；
+  // 下面取出的函数用于实体 draw()、粒子、HUD、菜单
+  GFX.init({ canvas, ctx, W, H, CONFIG, ENEMY_TYPES, POWERUP_TYPES });
+  BG.init({ ctx, W, H, CONFIG, floatText });
+  const {
+    // 绘图工具
+    dot, drawGlow, blit, whiteOf, flame, puffSprite, makeLayer, putSprite,
+    // 造型：机体精灵，以及造型表（逻辑层会读 ENEMY_ART 的喷口位置、BOSS_ART 的战损点与爆炸色）
+    playerSprite, optionSprite, boltSprite, ebSprite, powerupSprite, enemySprite, ENEMY_ART, BOSS_ART
+  } = GFX;
+  const { switchBackground, resetBackground, updateBackground, drawBackground, prebuildBackground, releaseBackground } = BG;
+
+  // 窗口尺寸变化 → 显示精度可能变化：重算绘制缩放，并作废所有按旧精度缓存的精灵 / 图层（下次用到时重建）
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      if (!GFX.rescale()) return;
+      GFX.invalidate();    // 精灵 / 柔光缓存
+      releaseBackground(); // 背景图层（含淡出中的上一套与暗角）
+      HUD_BAND = null;     // 顶部信息带
+    }, 200);
+  });
 
   // ================= AUDIO =================
   // 全部用 WebAudio 合成，无外部音频文件。首次用户手势（开始游戏）后解锁。
@@ -571,7 +607,7 @@
   // ================= STATE =================
   let state = 'MENU';     // MENU | PLAYING | PAUSED | GAMEOVER
   let score = 0;
-  let players, bullets, enemyBullets, enemies, powerups, particles, floaters, stars;
+  let players, bullets, enemyBullets, enemies, powerups, particles, floaters;
   let boss = null;            // 当前 Boss（无则为 null）
   let bossLevel = 1;          // Boss 等级（影响血量/奖励，逐次递增）
   let nextBossScore = CONFIG.boss.firstScore; // 下一个 Boss 登场的分数门槛
@@ -665,6 +701,7 @@
     newRecord = false;
     combo = 0; comboUntil = 0; maxCombo = 0; killCount = 0; runTime = 0;
     grazeCount = 0; grazeAcc = 0;
+    resetBackground(); // 每局从第一套背景开始，随 Boss 击破逐套推进
     recomputeDiff();
     spawnAcc = 0;
     pendingSpawns = [];
@@ -747,6 +784,7 @@
   function defeatBoss() {
     if (!boss) return;
     SFX.bossExplode();
+    bossBoom(boss.x, boss.y, boss.w, boss.h, BOSS_ART[boss.type].boom); // 机体解体：冲击波 + 碎片 + 烟
     explode(boss.x, boss.y, '#ff8a5c', 42);
     explode(boss.x - 32, boss.y, '#ffd24a', 22);
     explode(boss.x + 32, boss.y, '#ffd24a', 22);
@@ -767,6 +805,7 @@
     bossLevel++;
     // 间隔按等差递增：越后面的 Boss 需要再涨越多分数，抵消后期分数涨速
     nextBossScore = score + CONFIG.boss.gapScore + (bossLevel - 1) * CONFIG.boss.gapStep;
+    switchBackground(); // 推进到下一套背景（交叉淡入）
     setTrack('canon'); // 击败 Boss 后切回卡农
     boss = null;
   }
@@ -795,6 +834,9 @@
       boss.flash = 1;
       if (boss.hp <= 0) defeatBoss();
     }
+    // 冲击波：白色波环从投弹者处扩散到全屏 + 近身闪光（纯视觉）
+    particles.push({ kind: 'ring', x: p.x, y: p.y, life: 1, decay: 0.035, size: 860, r0: 20, color: '#ffffff' });
+    particles.push({ kind: 'flash', x: p.x, y: p.y, life: 1, decay: 0.07, size: 70, color: '#ffd9a0' });
     SFX.bomb();
     flashScreen = 1;
   }
@@ -810,10 +852,14 @@
   }
 
   // ================= ENTITIES =================
-  // 双人配色：P1 键盘位蓝色 / P2 鼠标位银白（机身/机翼/座舱/主弹各一色）
+  // 双人涂装：P1 键盘位蓝色（与单人版同一套）/ P2 鼠标位银白。字段含义见 gfx.js 的 playerSprite()：
+  // 机身明暗与描边由 body 推算、机翼取 wing；flame 喷焰、bullet 主弹也随涂装走，混战中也认得出谁是谁
   const PLAYER_SKINS = [
-    { body: '#4aa3ff', wing: '#2b6cb0', cockpit: '#d6ecff', bullet: '#ffe066' },
-    { body: '#d8e0ea', wing: '#8a97b8', cockpit: '#4a5570', bullet: '#cfe2ff' }
+    GFX.playerSkin,
+    Object.assign({}, GFX.playerSkin, {
+      key: 'silver', body: '#d8e0ea', wing: '#8a97b8', edge: 'rgba(255,255,255,0.8)', stripe: '#bfe6ff', intake: '#2a303d',
+      glass: ['#f4fbff', '#9fb4cc', '#4a5570', '#1c2029'], engine: '#e6f6ff', flame: '#9fdcff', bullet: '#cfe2ff'
+    })
   ];
 
   class Player {
@@ -834,6 +880,7 @@
       this.shieldUntil = 0;  // 护盾到期时间戳（>当前时间表示护盾中）
       this.lastFire = 0;
       this.invincibleUntil = 0;
+      this.lean = 0;        // 横移侧倾量 -1..1（纯视觉，供 draw 做机身侧倾）
       this.statKills = 0;    // 个人击破数（结算贡献展示）
       this.statGrazes = 0;   // 个人擦弹数（结算贡献展示）
     }
@@ -849,6 +896,7 @@
         this.powerDecayAt = time + CONFIG.player.powerDecayInterval;
       }
 
+      const px = this.x; // 记录移动前位置（算侧倾量用）
       if (this.idx === 0) {
         // P1 键盘移动
         const k = input.keys;
@@ -880,6 +928,9 @@
       this.x = clamp(this.x, this.w / 2, W - this.w / 2);
       this.y = clamp(this.y, this.h / 2, H - this.h / 2);
 
+      // 侧倾量（纯视觉）：由本帧横向位移得出并平滑过渡，供 draw 做机身侧倾
+      this.lean += (clamp((this.x - px) / (dt || 1) / CONFIG.player.speed, -1, 1) - this.lean) * Math.min(1, 0.14 * dt);
+
       // 僚机阻尼跟随（纯位置状态、无绝对时间戳计时器，暂停天然安全）
       for (const o of this.options) o.update(dt);
 
@@ -904,51 +955,24 @@
       // 无敌期间闪烁
       if (time < this.invincibleUntil && Math.floor(time / 90) % 2 === 0) return;
       for (const o of this.options) o.draw(time); // 僚机先画，机身覆盖其上，闪烁与机身同步
-      const { x, y, w, h } = this;
       ctx.save();
-      ctx.translate(x, y);
-
-      // 机翼
-      ctx.fillStyle = this.skin.wing;
-      ctx.beginPath();
-      ctx.moveTo(-w * 0.5, h * 0.18);
-      ctx.lineTo(0, -h * 0.05);
-      ctx.lineTo(w * 0.5, h * 0.18);
-      ctx.lineTo(w * 0.22, h * 0.3);
-      ctx.lineTo(-w * 0.22, h * 0.3);
-      ctx.closePath(); ctx.fill();
-
-      // 机身
-      ctx.fillStyle = this.skin.body;
-      ctx.beginPath();
-      ctx.moveTo(0, -h * 0.5);
-      ctx.lineTo(w * 0.14, h * 0.3);
-      ctx.lineTo(-w * 0.14, h * 0.3);
-      ctx.closePath(); ctx.fill();
-
-      // 尾翼
-      ctx.fillStyle = this.skin.wing;
-      ctx.beginPath();
-      ctx.moveTo(-w * 0.18, h * 0.42);
-      ctx.lineTo(0, h * 0.26);
-      ctx.lineTo(w * 0.18, h * 0.42);
-      ctx.lineTo(w * 0.08, h * 0.5);
-      ctx.lineTo(-w * 0.08, h * 0.5);
-      ctx.closePath(); ctx.fill();
-
-      // 驾驶舱
-      ctx.fillStyle = this.skin.cockpit;
-      ctx.beginPath(); ctx.arc(0, -h * 0.08, w * 0.09, 0, Math.PI * 2); ctx.fill();
-
-      // 引擎喷焰
-      ctx.fillStyle = '#ffcf6b';
-      ctx.beginPath(); ctx.arc(-w * 0.07, h * 0.33, 2.2, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(w * 0.07, h * 0.33, 2.2, 0, Math.PI * 2); ctx.fill();
+      ctx.translate(this.x, this.y);
+      // 横移时机身侧倾：压窄 + 机头略偏向转向侧（纯视觉，判定核不受影响）
+      ctx.transform(1, 0, -this.lean * 0.14, 1, 0, 0);
+      ctx.scale(1 - Math.abs(this.lean) * 0.14, 1);
+      // 双发喷焰（持续抖动，侧移时略收短 = 推力转向）
+      const flick = Math.sin(time * 0.11) * 1.6 + Math.sin(time * 0.037) * 1.2;
+      const len = 10 + flick - Math.abs(this.lean) * 2.5;
+      flame(-2.6, 22, len, 5.2, this.skin.flame);
+      flame(2.6, 22, len + Math.sin(time * 0.09 + 2) * 1.3, 5.2, this.skin.flame);
+      blit(playerSprite(this.skin), 0, 0);
+      // 航行灯：左红右绿交替闪烁
+      const blink = Math.floor(time / 420) % 2 === 0;
+      drawGlow(blink ? '#ff4d4d' : '#4dff88', blink ? -20 : 20, 14.5, 6, 0.85);
 
       // 判定核指示点（让玩家看清真实受击范围）
-      ctx.fillStyle = '#ff4d6d';
-      ctx.beginPath(); ctx.arc(0, 0, 3, 0, Math.PI * 2); ctx.fill();
-
+      dot(ctx, 0, 0, 3.8, 'rgba(8,18,36,0.6)');
+      dot(ctx, 0, 0, 2.8, '#ff4d6d');
       ctx.restore();
 
       // 护盾泡 + 剩余时间条（世界坐标，覆盖在玩家外圈）
@@ -978,18 +1002,16 @@
       this.w = small ? CONFIG.option.bulletW : CONFIG.bullet.width;
       this.h = small ? CONFIG.option.bulletH : CONFIG.bullet.height;
       this.x = x; this.y = y;
+      this.angle = angle; // 弹体朝向（绘制用，与速度方向一致）
       const s = CONFIG.bullet.speed;
       this.vx = Math.sin(angle) * s;
       this.vy = -Math.cos(angle) * s; // 负值 = 向上
     }
     update(dt) { this.x += this.vx * dt; this.y += this.vy * dt; }
     draw() {
-      const c = this.small ? '#7fd0ff' : PLAYER_SKINS[this.owner].bullet;
-      ctx.fillStyle = c;
-      ctx.shadowColor = c;
-      ctx.shadowBlur = 8;
-      ctx.fillRect(this.x - this.w / 2, this.y - this.h / 2, this.w, this.h);
-      ctx.shadowBlur = 0;
+      const hex = this.small ? '#7fd0ff' : PLAYER_SKINS[this.owner].bullet;
+      drawGlow(hex, this.x, this.y, this.small ? 6 : 8.5, 0.5);
+      blit(boltSprite(this.w, this.h, hex), this.x, this.y, this.angle);
     }
   }
 
@@ -1022,14 +1044,16 @@
       const pulse = 1 + Math.sin(time / 160 + this.phase) * 0.12;
       ctx.save();
       ctx.translate(this.x, this.y);
+      drawGlow('#4aa3ff', 0, 0, 14, 0.6);
       ctx.scale(pulse, pulse);
-      ctx.shadowColor = '#7fd0ff';
-      ctx.shadowBlur = 10;
-      ctx.fillStyle = '#4aa3ff';
-      ctx.beginPath(); ctx.arc(0, 0, this.w / 2, 0, Math.PI * 2); ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = '#d6ecff';
-      ctx.beginPath(); ctx.arc(0, 0, this.w / 2 * 0.45, 0, Math.PI * 2); ctx.fill();
+      // 旋转陀螺环（三段弧）
+      ctx.rotate(time * 0.004 + this.phase);
+      ctx.strokeStyle = 'rgba(170,224,255,0.95)'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+      for (let i = 0; i < 3; i++) {
+        ctx.beginPath(); ctx.arc(0, 0, 8.6, i * Math.PI * 2 / 3, i * Math.PI * 2 / 3 + 1.5); ctx.stroke();
+      }
+      ctx.rotate(-(time * 0.004 + this.phase));
+      blit(optionSprite(), 0, 0);
       ctx.restore();
     }
   }
@@ -1168,7 +1192,6 @@
 
     draw(time) {
       const { x, y, w, h } = this;
-      const hot = this.locked && Math.floor(time / 80) % 2 === 0; // 自爆锁定后白热闪烁示警
       ctx.save();
       ctx.translate(x, y);
       // 自爆机机头始终朝向行进方向（侧向巡航 / 锁定冲刺），其余敌机保持机头朝下
@@ -1177,28 +1200,30 @@
         const dxv = dashing ? this.dashVx : this.vx;
         const dyv = dashing ? this.diveVy : this.speed * DIFF.enemySpeedMul;
         if (dxv || dyv) ctx.rotate(Math.atan2(dxv, dyv)); // 机头默认朝 +y，旋到行进方向
+      } else if (this.def.hover) {
+        ctx.rotate((this.t || 0) * 0.012); // 悬浮炮：装甲环缓慢自转
       }
-      // 机翼
-      ctx.fillStyle = this.def.color2;
-      ctx.beginPath();
-      ctx.moveTo(-w * 0.5, -h * 0.18);
-      ctx.lineTo(0, h * 0.05);
-      ctx.lineTo(w * 0.5, -h * 0.18);
-      ctx.lineTo(w * 0.22, -h * 0.3);
-      ctx.lineTo(-w * 0.22, -h * 0.3);
-      ctx.closePath(); ctx.fill();
-      // 机身（机头朝下）
-      ctx.fillStyle = hot ? '#ffffff' : this.def.color;
-      ctx.beginPath();
-      ctx.moveTo(0, h * 0.5);
-      ctx.lineTo(w * 0.14, -h * 0.3);
-      ctx.lineTo(-w * 0.14, -h * 0.3);
-      ctx.closePath(); ctx.fill();
-      // 驾驶舱（悬浮炮为红色发光核心，提升辨识度）
-      if (this.def.hover) { ctx.shadowColor = '#ff5a4a'; ctx.shadowBlur = 10; }
-      ctx.fillStyle = this.def.cockpit;
-      ctx.beginPath(); ctx.arc(0, h * 0.1, w * 0.09, 0, Math.PI * 2); ctx.fill();
-      ctx.shadowBlur = 0;
+      const s = enemySprite(this.type);
+      const hot = this.locked && Math.floor(time / 80) % 2 === 0; // 自爆锁定后白热闪烁示警
+      // 喷焰（画在机身下层；自爆机锁定后喷焰拉长）
+      const flick = Math.sin(time * 0.13 + this.phase) * 1.2;
+      const len = (this.def.dive && this.locked ? 13 : 7) + flick;
+      for (const [jx, jy, jw] of ENEMY_ART[this.type].jets) flame(jx, jy, len, jw, this.def.color, -1);
+      if (hot) {
+        blit(s, 0, 0, 0, 0.95, whiteOf(s));
+      } else {
+        blit(s, 0, 0);
+        if (this.flash > 0) blit(s, 0, 0, 0, this.flash * 0.6, whiteOf(s)); // 受击白闪
+      }
+
+      // 悬浮炮：红色发光核心（提升辨识度）
+      if (this.def.hover) {
+        const pulse = 1 + Math.sin(time / 130) * 0.12;
+        drawGlow('#ff5a4a', 0, 0, 17 * pulse, 0.75);
+        const g = ctx.createRadialGradient(-1, -1.5, 0.5, 0, 0, 6.5 * pulse);
+        g.addColorStop(0, '#fff0ec'); g.addColorStop(0.45, '#ff6a55'); g.addColorStop(1, '#a80f1e');
+        dot(ctx, 0, 0, 6.5 * pulse, g);
+      }
 
       // 悬浮炮充能警示：开火前 0.35 秒外圈红环向内收缩提示
       if (this.def.hover && !this.leaving && this.nextFire !== undefined && time > this.nextFire - 350) {
@@ -1207,13 +1232,6 @@
         ctx.globalAlpha = 0.85 - p * 0.45;
         ctx.lineWidth = 2;
         ctx.beginPath(); ctx.arc(0, 0, w * 0.55 + (1 - p) * 14, 0, Math.PI * 2); ctx.stroke();
-        ctx.globalAlpha = 1;
-      }
-      // 受击白闪
-      if (this.flash > 0) {
-        ctx.globalAlpha = this.flash * 0.6;
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath(); ctx.arc(0, 0, w * 0.46, 0, Math.PI * 2); ctx.fill();
         ctx.globalAlpha = 1;
       }
       ctx.restore();
@@ -1239,10 +1257,8 @@
     }
     update(dt) { this.x += this.vx * dt; this.y += this.vy * dt; }
     draw() {
-      ctx.fillStyle = 'rgba(255,91,110,0.35)';
-      ctx.beginPath(); ctx.arc(this.x, this.y, 6, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#ff5b6e';
-      ctx.beginPath(); ctx.arc(this.x, this.y, 3.5, 0, Math.PI * 2); ctx.fill();
+      const s = ebSprite();
+      ctx.drawImage(s.cv, this.x - s.w / 2, this.y - s.h / 2, s.w, s.h);
     }
   }
 
@@ -1259,22 +1275,19 @@
       this.phase += 0.06 * dt;
     }
     draw(time) {
-      const pulse = 1 + Math.sin(time / 150 + this.phase) * 0.12;
+      const d = this.def, ph = time / 150 + this.phase;
+      const pulse = 1 + Math.sin(ph) * 0.1;
       ctx.save();
       ctx.translate(this.x, this.y);
+      drawGlow(d.glow, 0, 0, 22 * pulse, 0.65 + Math.sin(ph) * 0.15);
       ctx.scale(pulse, pulse);
-      ctx.shadowColor = this.def.glow;
-      ctx.shadowBlur = 16;
-      ctx.fillStyle = this.def.color;
-      ctx.beginPath(); ctx.arc(0, 0, this.w / 2, 0, Math.PI * 2); ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = this.def.inner;
-      ctx.beginPath(); ctx.arc(0, 0, this.w / 2 * 0.62, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = this.def.ink;
-      ctx.font = 'bold 16px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(this.def.label, 0, 1);
+      blit(powerupSprite(this.type), 0, 0);
+      // 环绕光点（两颗对转）
+      const a = time * 0.005 + this.phase;
+      for (let i = 0; i < 2; i++) {
+        const an = a + i * Math.PI;
+        dot(ctx, Math.cos(an) * 15, Math.sin(an) * 8.5, 1.6, '#ffffff');
+      }
       ctx.restore();
     }
   }
@@ -1294,6 +1307,8 @@
       this.entered = false;
       this.maxHp = Math.round(CONFIG.boss.baseHp * def.hpMul + (level - 1) * CONFIG.boss.hpPerLevel);
       this.hp = this.maxHp;
+      this.hpLag = this.maxHp; // 血条上的损伤拖尾（向 hp 缓慢追赶，纯显示）
+      this.enterT = 0;         // 入场完成的帧号（警报横幅淡出用）
       this.phase = 1;
       this.nextFire = 0;
       this.t = 0;             // 帧累计：运动/呼吸/螺旋节奏（暂停安全）
@@ -1305,11 +1320,18 @@
       this.stateT = 0;        // 掠袭者：当前状态帧数
       this.dir = Math.random() < 0.5 ? 1 : -1; // 掠袭者：冲刺方向
       this.pauseY = 120;      // 掠袭者：本次停顿的目标高度
+      this.trail = [];        // 掠袭者：冲刺残影的轨迹点（纯位置，绘制用）
     }
 
     update(dt, time) {
       this.t += dt;
       this.flash = Math.max(0, this.flash - 0.08 * dt);
+
+      // 掠袭者冲刺残影：记录最近的轨迹点（纯位置状态，暂停安全）
+      if (this.type === 'ramer') {
+        if (this.state === 'dash') { this.trail.push({ x: this.x, y: this.y }); if (this.trail.length > 7) this.trail.shift(); }
+        else if (this.trail.length) this.trail.shift();
+      }
 
       // 入场：下移到悬停位（各型通用）
       if (!this.entered) {
@@ -1317,15 +1339,26 @@
         if (this.y >= this.targetY) {
           this.y = this.targetY;
           this.entered = true;
+          this.enterT = this.t;
           this.nextFire = time + 600;
         }
         return; // 入场期间不开火
       }
+      // 损伤拖尾向实际血量追赶（帧累计）
+      if (this.hpLag > this.hp) this.hpLag = Math.max(this.hp, this.hpLag - this.maxHp * 0.0045 * dt);
+      else this.hpLag = this.hp;
 
       // 按血量划分攻击阶段（各型通用）
       const r = this.hp / this.maxHp;
       this.phase = r > 0.66 ? 1 : r > 0.33 ? 2 : 3;
       const cfg = this.def.phases[this.phase - 1];
+
+      // 战损冒烟：阶段 2 起从受损部位冒烟（纯视觉）
+      if (this.phase >= 2 && Math.random() < 0.08 + this.phase * 0.06) {
+        const h = BOSS_ART[this.type].hurt, p = h[(Math.random() * h.length) | 0];
+        particles.push({ kind: 'smoke', x: this.x + p[0] + rand(-3, 3), y: this.y + p[1], vx: rand(-0.2, 0.2), vy: rand(-0.8, -0.3),
+          life: 1, decay: rand(0.012, 0.02), size: rand(5, 9), color: '#6a6572' });
+      }
 
       // 移动模式
       if (this.def.move === 'cruise') {
@@ -1434,101 +1467,8 @@
       }
     }
 
-    draw() {
-      const { x, y, w, h } = this;
-      ctx.save();
-      ctx.translate(x, y);
-
-      if (this.type === 'flagship') {
-        // 侧翼
-        ctx.fillStyle = '#4a1d28';
-        ctx.beginPath();
-        ctx.moveTo(-w * 0.5, -h * 0.05); ctx.lineTo(-w * 0.32, h * 0.28); ctx.lineTo(-w * 0.2, h * 0.18);
-        ctx.closePath(); ctx.fill();
-        ctx.beginPath();
-        ctx.moveTo(w * 0.5, -h * 0.05); ctx.lineTo(w * 0.32, h * 0.28); ctx.lineTo(w * 0.2, h * 0.18);
-        ctx.closePath(); ctx.fill();
-
-        // 主体（六边形）
-        ctx.fillStyle = '#6b2a3a';
-        ctx.beginPath();
-        ctx.moveTo(0, -h * 0.5);
-        ctx.lineTo(w * 0.42, -h * 0.18);
-        ctx.lineTo(w * 0.36, h * 0.34);
-        ctx.lineTo(0, h * 0.5);
-        ctx.lineTo(-w * 0.36, h * 0.34);
-        ctx.lineTo(-w * 0.42, -h * 0.18);
-        ctx.closePath(); ctx.fill();
-
-        // 前部炮管
-        ctx.fillStyle = '#3a3a44';
-        ctx.fillRect(-w * 0.24, h * 0.18, 9, 20);
-        ctx.fillRect(w * 0.24 - 9, h * 0.18, 9, 20);
-      } else if (this.type === 'ring') {
-        // 外环装甲带
-        ctx.strokeStyle = '#4a5570';
-        ctx.lineWidth = 10;
-        ctx.beginPath(); ctx.arc(0, 0, w * 0.42, 0, Math.PI * 2); ctx.stroke();
-        // 旋转炮舱（随 t 公转）
-        ctx.fillStyle = '#8a97b8';
-        for (let i = 0; i < 8; i++) {
-          const a = this.t * 0.02 + Math.PI * 2 * i / 8;
-          ctx.save();
-          ctx.translate(Math.cos(a) * w * 0.42, Math.sin(a) * w * 0.42);
-          ctx.rotate(a);
-          ctx.fillRect(-7, -5, 14, 10);
-          ctx.restore();
-        }
-        // 内环装甲
-        ctx.fillStyle = '#3a4258';
-        ctx.beginPath(); ctx.arc(0, 0, w * 0.26, 0, Math.PI * 2); ctx.fill();
-      } else {
-        // 掠袭者：宽三角掠翼、机头朝下
-        ctx.fillStyle = '#4a1d5a';
-        ctx.beginPath();
-        ctx.moveTo(0, h * 0.5);
-        ctx.lineTo(w * 0.5, -h * 0.2);
-        ctx.lineTo(w * 0.18, -h * 0.38);
-        ctx.lineTo(-w * 0.18, -h * 0.38);
-        ctx.lineTo(-w * 0.5, -h * 0.2);
-        ctx.closePath(); ctx.fill();
-        // 机身脊线
-        ctx.fillStyle = '#a355d8';
-        ctx.beginPath();
-        ctx.moveTo(0, h * 0.5);
-        ctx.lineTo(w * 0.13, -h * 0.32);
-        ctx.lineTo(-w * 0.13, -h * 0.32);
-        ctx.closePath(); ctx.fill();
-        // 座舱感光点
-        ctx.fillStyle = '#ffd0ff';
-        ctx.beginPath(); ctx.arc(0, h * 0.1, w * 0.05, 0, Math.PI * 2); ctx.fill();
-        // 双引擎喷焰（冲刺时拉长）
-        const flame = this.state === 'dash' ? 1.8 : 1;
-        ctx.fillStyle = '#ff8a5c';
-        ctx.fillRect(-w * 0.12, -h * 0.38 - 9 * flame, 6, 9 * flame);
-        ctx.fillRect(w * 0.12 - 6, -h * 0.38 - 9 * flame, 6, 9 * flame);
-      }
-
-      // 核心弱点（随阶段变红 + 脉冲呼吸；环堡红核承接悬浮炮的视觉语言）
-      const pulse = 1 + Math.sin(this.t * 0.12) * 0.15;
-      const core = this.phase === 3 ? '#ff3b3b' : this.phase === 2 ? '#ff7a3b' : '#ffb13b';
-      ctx.shadowColor = core;
-      ctx.shadowBlur = 18;
-      ctx.fillStyle = core;
-      const cr = (this.type === 'ring' ? 16 : 13) * pulse;
-      ctx.beginPath(); ctx.arc(0, 0, cr, 0, Math.PI * 2); ctx.fill();
-      ctx.shadowBlur = 0;
-      ctx.fillStyle = '#fff7e6';
-      ctx.beginPath(); ctx.arc(0, 0, cr * 0.38, 0, Math.PI * 2); ctx.fill();
-
-      // 受击白闪
-      if (this.flash > 0) {
-        ctx.globalAlpha = this.flash * 0.5;
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath(); ctx.arc(0, 0, Math.max(w, h) * 0.42, 0, Math.PI * 2); ctx.fill();
-        ctx.globalAlpha = 1;
-      }
-      ctx.restore();
+    draw(time) {
+      BOSS_ART[this.type].draw(this, time);
     }
   }
 
@@ -1538,6 +1478,7 @@
     floaters.push({ x, y, text, color, life: 1, vy: -0.6 });
   }
 
+  // 爆炸：火点四散；中大型追加冲击波环 + 闪光，大型再追加旋转碎片与烟团
   function explode(x, y, color, count = 14) {
     for (let i = 0; i < count; i++) {
       const a = rand(0, Math.PI * 2);
@@ -1549,39 +1490,117 @@
         life: 1,
         decay: rand(0.02, 0.045),
         size: rand(1.5, 3.5),
+        drag: 0.02, // 火点受阻尼减速：先冲后滞，比匀速飞散更有爆发感
         color
       });
     }
+    if (count >= 10) {
+      particles.push({ kind: 'ring', x, y, life: 1, decay: 0.05, size: 8 + count * 1.1, r0: 4, color: '#ffffff' });
+      particles.push({ kind: 'flash', x, y, life: 1, decay: 0.09, size: 10 + count * 0.7, color });
+    }
+    if (count >= 20) {
+      const n = 4 + ((count / 6) | 0);
+      for (let i = 0; i < n; i++) {
+        const a = rand(0, Math.PI * 2), sp = rand(1.5, 4.5);
+        particles.push({ kind: 'shard', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, decay: rand(0.015, 0.03),
+          size: rand(2, 4.5), rot: rand(0, 6.28), spin: rand(-0.3, 0.3), color: i % 3 ? color : '#3a3a44' });
+      }
+      for (let i = 0; i < n / 2; i++) {
+        particles.push({ kind: 'smoke', x: x + rand(-6, 6), y: y + rand(-6, 6), vx: rand(-0.4, 0.4), vy: rand(-0.8, 0.2),
+          life: 1, decay: rand(0.014, 0.026), size: rand(4, 7), color: '#6a6572' });
+      }
+    }
   }
 
-  function initStars() {
-    stars = [];
-    for (let i = 0; i < 130; i++) {
-      const layer = (Math.random() * 3) | 0; // 0..2 视差层
-      stars.push({
-        x: rand(0, W),
-        y: rand(0, H),
-        speed: 0.3 + layer * 0.7,
-        size: 1 + layer * 0.7,
-        alpha: 0.25 + layer * 0.25
-      });
+  // 子弹命中的火花：一点闪光 + 向上溅开的短线（方向顺着弹道反弹）
+  function impact(x, y) {
+    particles.push({ kind: 'flash', x, y, life: 1, decay: 0.16, size: 9, color: '#ffd9a0' });
+    for (let i = 0; i < 3; i++) {
+      const a = rand(-Math.PI * 0.85, -Math.PI * 0.15), sp = rand(2, 5);
+      particles.push({ kind: 'spark', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, decay: rand(0.08, 0.16),
+        size: 1.4, drag: 0.06, color: i ? '#ffd9a0' : '#ffffff' });
     }
+  }
+
+  // Boss 死亡爆炸：多重冲击波（依次炸开）+ 大闪光 + 火花 / 机体碎片 / 烟团
+  function bossBoom(x, y, w, h, base) {
+    const R = Math.max(w, h);
+    for (let i = 0; i < 3; i++) {
+      particles.push({ kind: 'ring', x, y, life: 1, delay: i * 9, decay: 0.022, size: R * (0.75 + i * 0.3), r0: 10 + i * 30, color: i ? base : '#ffffff' });
+    }
+    particles.push({ kind: 'flash', x, y, life: 1, decay: 0.05, size: R * 0.6, color: '#ffd9a0' });
+    for (let i = 0; i < 36; i++) {
+      const a = rand(0, Math.PI * 2), sp = rand(2, 8);
+      particles.push({ kind: 'spark', x: x + rand(-w / 3, w / 3), y: y + rand(-h / 3, h / 3), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        life: 1, decay: rand(0.02, 0.05), size: rand(1.2, 2.2), drag: 0.03, color: i % 3 ? '#ffd24a' : '#ffffff' });
+    }
+    for (let i = 0; i < 18; i++) {
+      const a = rand(0, Math.PI * 2), sp = rand(1.5, 6);
+      particles.push({ kind: 'shard', x: x + rand(-w / 3, w / 3), y: y + rand(-h / 3, h / 3), vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        life: 1, decay: rand(0.012, 0.028), size: rand(2.5, 6), rot: rand(0, 6.28), spin: rand(-0.35, 0.35), color: i % 4 ? base : '#3a3a44' });
+    }
+    for (let i = 0; i < 16; i++) {
+      particles.push({ kind: 'smoke', x: x + rand(-w / 2, w / 2), y: y + rand(-h / 2, h / 2), vx: rand(-0.5, 0.5), vy: rand(-0.9, 0.1),
+        life: 1, delay: rand(0, 14), decay: rand(0.01, 0.02), size: rand(6, 12), color: '#6a6572' });
+    }
+  }
+
+  // 粒子按类型绘制：火点 / 火花 / 冲击波 / 闪光 / 碎片 / 烟团
+  function drawParticles() {
+    for (const p of particles) {
+      const a = Math.max(0, p.life);
+      switch (p.kind) {
+        case 'smoke': { // 烟团：渐大渐淡
+          const r = p.size * (2 - p.life), cv = puffSprite(p.color);
+          ctx.globalAlpha = a * 0.5;
+          ctx.drawImage(cv.cv, p.x - r, p.y - r, r * 2, r * 2);
+          break;
+        }
+        case 'ring': { // 冲击波：由 r0 扩散到 size，越扩越细越淡
+          ctx.globalAlpha = a * 0.8;
+          ctx.strokeStyle = p.color; ctx.lineWidth = 1.5 + p.life * 3;
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.r0 + (p.size - p.r0) * (1 - p.life), 0, Math.PI * 2); ctx.stroke();
+          break;
+        }
+        case 'flash': // 闪光：柔光团快速淡出
+          drawGlow(p.color, p.x, p.y, p.size * (1.5 - p.life * 0.5), a);
+          break;
+        case 'spark': // 火花：沿速度方向拖出的短线
+          ctx.globalAlpha = a;
+          ctx.strokeStyle = p.color; ctx.lineWidth = p.size; ctx.lineCap = 'round';
+          ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x - p.vx * 2.5, p.y - p.vy * 2.5); ctx.stroke();
+          break;
+        case 'shard': // 碎片：自转的小三边形
+          ctx.globalAlpha = a;
+          ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot);
+          ctx.beginPath(); ctx.moveTo(p.size, 0); ctx.lineTo(-p.size * 0.7, p.size * 0.55); ctx.lineTo(-p.size * 0.4, -p.size * 0.6); ctx.closePath();
+          ctx.fillStyle = p.color; ctx.fill();
+          ctx.lineWidth = 0.8; ctx.lineJoin = 'round'; ctx.strokeStyle = 'rgba(0,0,0,0.5)'; ctx.stroke();
+          ctx.restore();
+          break;
+        default: // 火点：随生命收缩
+          ctx.globalAlpha = a;
+          ctx.fillStyle = p.color;
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.size * (0.4 + 0.6 * p.life), 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
   }
 
   // ================= UPDATE =================
   function update(dt, dms, time) {
     if (state === 'PAUSED') return; // 暂停时冻结一切更新
-    // 星空背景始终滚动
-    for (const s of stars) {
-      s.y += s.speed * dt;
-      if (s.y > H) { s.y = 0; s.x = rand(0, W); }
-    }
+    // 背景始终滚动（含背景切换的交叉淡入）
+    updateBackground(dt, time);
 
     // 粒子始终衰减（让最后一次爆炸也能播完）
     for (let i = particles.length - 1; i >= 0; i--) {
       const p = particles[i];
-      p.x += p.vx * dt;
-      p.y += p.vy * dt;
+      if (p.delay > 0) { p.delay -= dt; continue; } // 延时粒子先等再播
+      p.x += (p.vx || 0) * dt;
+      p.y += (p.vy || 0) * dt;
+      if (p.drag) { const k = Math.max(0, 1 - p.drag * dt); p.vx *= k; p.vy *= k; }
+      if (p.spin) p.rot += p.spin * dt;
       p.life -= p.decay * dt;
       if (p.life <= 0) particles.splice(i, 1);
     }
@@ -1624,6 +1643,7 @@
       floatText(W / 2, 120, 'BOSS 来袭 · ' + boss.def.name, '#ff6b6b');
       SFX.bossWarn();
       setTrack(boss.type); // 切入该型号专属战斗曲
+      prebuildBackground(); // 趁 Boss 登场预生成下一套背景的图层，击败后切换零卡顿
     }
     // Boss 更新
     if (boss) boss.update(dt, time);
@@ -1683,8 +1703,8 @@
         if (hit(b, boss)) {
           bullets.splice(j, 1);
           boss.hp--;
-          boss.flash = 1;
-          explode(b.x, b.y, '#ffd9a0', 4);
+          if (boss.flash < 0.6) boss.flash = 1; // 受击白闪：上一闪衰减过半才再触发，持续火力下呈脉冲闪烁而非常白
+          impact(b.x, b.y);
           if (boss.hp <= 0) { defeatBoss(); break; }
         }
       }
@@ -1698,7 +1718,7 @@
         if (hit(b, e)) {
           bullets.splice(j, 1);
           e.hp--;
-          e.flash = 1;
+          if (e.flash < 0.6) e.flash = 1; // 同 Boss：脉冲式白闪
           if (e.hp <= 0) {
             enemies.splice(i, 1);
             explode(e.x, e.y, e.def.color, e.maxHp > 3 ? 24 : 14);
@@ -1706,7 +1726,7 @@
             SFX.explode();
             maybeDrop(e.x, e.y, e.maxHp > 3); // 击毁掉落（重型机概率更高）
           } else {
-            explode(b.x, b.y, '#ffd9a0', 4); // 命中火花
+            impact(b.x, b.y); // 命中火花
           }
           break;
         }
@@ -1724,7 +1744,7 @@
           grazeCount++;
           p.statGrazes++;
           addScore(CONFIG.graze.score);
-          explode(eb.x, eb.y, '#7fd0ff', 2);
+          particles.push({ kind: 'flash', x: eb.x, y: eb.y, life: 1, decay: 0.2, size: 11, color: '#7fd0ff' }); // 擦弹火花
           if (time - grazeSfxAt > 90) { grazeSfxAt = time; SFX.graze(); }
           // 擦弹攒槽：攒满奖励炸弹（满库存转奖励分）——奖励归完成第 30 擦的玩家
           grazeAcc++;
@@ -1819,12 +1839,9 @@
 
   // ================= RENDER =================
   function render(time) {
-    // 背景渐变
-    const g = ctx.createLinearGradient(0, 0, 0, H);
-    g.addColorStop(0, '#0a0e27');
-    g.addColorStop(1, '#02030a');
-    ctx.fillStyle = g;
-    ctx.fillRect(0, 0, W, H);
+    ctx.setTransform(GFX.dpr, 0, 0, GFX.dpr, 0, 0); // 逻辑坐标 480×720 → 设备像素
+    // 背景（当前主题；切换期间与上一套交叉淡入）
+    drawBackground(time);
 
     // 受击震屏：世界层整体随机偏移（背景与 HUD 不动，避免露出画布边缘）
     ctx.save();
@@ -1832,14 +1849,6 @@
       const amp = shake * CONFIG.player.hurtShake;
       ctx.translate(rand(-1, 1) * amp, rand(-1, 1) * amp);
     }
-
-    // 星空
-    ctx.fillStyle = '#ffffff';
-    for (const s of stars) {
-      ctx.globalAlpha = s.alpha;
-      ctx.fillRect(s.x, s.y, s.size, s.size);
-    }
-    ctx.globalAlpha = 1;
 
     // 实体（菜单态不显示）
     if (state !== 'MENU') {
@@ -1852,23 +1861,15 @@
     }
 
     // 粒子
-    for (const p of particles) {
-      ctx.globalAlpha = Math.max(0, p.life);
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
+    drawParticles();
 
     // 飘字
     for (const f of floaters) {
       ctx.globalAlpha = Math.max(0, f.life);
-      ctx.fillStyle = f.color;
       ctx.font = 'bold 16px sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(f.text, f.x, f.y);
+      outlinedText(f.text, f.x, f.y, f.color);
     }
     ctx.globalAlpha = 1;
 
@@ -1888,71 +1889,42 @@
 
     if (state !== 'MENU') drawHUD(time);
     if (state === 'PLAYING') drawBombButton();
-    if (boss) drawBossBar();
-    if (state === 'MENU') drawMenu();
+    if (boss) { drawBossBar(); drawBossWarn(boss, time); }
+    if (state === 'MENU') drawMenu(time);
     if (state === 'GAMEOVER') drawGameOver();
     if (state === 'PAUSED') drawPause();
   }
 
-  function drawMiniShip(cx, cy, color) {
-    ctx.fillStyle = color || '#4aa3ff';
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 7);
-    ctx.lineTo(cx - 6, cy + 6);
-    ctx.lineTo(cx + 6, cy + 6);
-    ctx.closePath();
-    ctx.fill();
+  // 带暗描边的文字（HUD / 飘字用：任何背景上都清晰）
+  function outlinedText(text, x, y, color, lw = 3.5) {
+    ctx.lineJoin = 'round'; ctx.lineWidth = lw; ctx.strokeStyle = 'rgba(4,8,20,0.85)';
+    ctx.strokeText(text, x, y);
+    ctx.fillStyle = color; ctx.fillText(text, x, y);
   }
 
-  // 双人 HUD 个人面板（左右对称）：标签 / 火力 / 衰减条 / 炸弹库存 / 命数；坠毁后置灰
-  function drawPlayerPanel(idx, time) {
-    const p = players[idx];
-    const left = idx === 0;
-    const ax = left ? 14 : W - 14;
-    ctx.textAlign = left ? 'left' : 'right';
-    ctx.textBaseline = 'top';
-    ctx.fillStyle = p.alive ? p.skin.body : '#555f70';
-    ctx.font = 'bold 13px sans-serif';
-    ctx.fillText(p.alive ? (idx === 0 ? 'P1 键盘' : 'P2 鼠标') : 'P' + (idx + 1) + ' 坠毁', ax, 12);
-    if (p.alive) {
-      ctx.fillStyle = '#ffd24a';
-      ctx.font = 'bold 14px sans-serif';
-      ctx.fillText('火力 ' + p.power + '/' + CONFIG.player.maxPower, ax, 32);
-      // 火力衰减条：剩余时间越少越红，提示赶紧拾取道具
-      if (p.power > 1) {
-        const remain = Math.max(0, (p.powerDecayAt - time) / CONFIG.player.powerDecayInterval);
-        const bw = 72, bh = 4, bx = left ? 14 : W - 14 - 72, by = 50;
-        ctx.fillStyle = 'rgba(255,255,255,0.15)';
-        ctx.fillRect(bx, by, bw, bh);
-        ctx.fillStyle = remain > 0.4 ? '#ffd24a' : '#ff5a4a';
-        if (left) ctx.fillRect(bx, by, bw * remain, bh);
-        else ctx.fillRect(bx + bw * (1 - remain), by, bw * remain, bh);
-      }
-      // 命数小飞机（炸弹库存移至左右下角的玩家角标显示，避免三处重复）
-      for (let i = 0; i < p.lives; i++) {
-        drawMiniShip(left ? ax + 8 + i * 22 : ax - 8 - i * 22, 64, p.skin.body);
-      }
-    }
-    ctx.textAlign = 'left';
-  }
-
+  let HUD_BAND = null; // 顶部信息带的暗底
   function drawHUD(time) {
-    ctx.textBaseline = 'top';
+    // 顶部信息带：自上而下渐隐的暗底，保证文字在明亮背景（如都市）上也清晰
+    if (!HUD_BAND) HUD_BAND = makeLayer(W, 96, (c) => {
+      const g = c.createLinearGradient(0, 0, 0, 96);
+      g.addColorStop(0, 'rgba(2,3,12,0.66)'); g.addColorStop(1, 'rgba(2,3,12,0)');
+      c.fillStyle = g; c.fillRect(0, 0, W, 96);
+    }, 1);
+    ctx.drawImage(HUD_BAND.cv, 0, 0, W, 96);
+
     // 共享信息（顶部居中）：总分 + 波次
+    ctx.textBaseline = 'top';
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 20px sans-serif';
-    ctx.fillText('得分 ' + score, W / 2, 12);
-    ctx.fillStyle = '#9fd0ff';
+    outlinedText('得分 ' + score, W / 2, 12, '#ffffff');
     ctx.font = 'bold 14px sans-serif';
-    ctx.fillText('第 ' + wave + ' 波', W / 2, 36);
+    outlinedText('第 ' + wave + ' 波', W / 2, 36, '#9fd0ff');
 
     // 连击（共享，波次下方）：计数 + 剩余时间条，封顶变橙提示 MAX
     if (combo > 0) {
       const capped = combo >= CONFIG.combo.maxCount;
-      ctx.fillStyle = capped ? '#ff8a5c' : '#cfe2ff';
       ctx.font = 'bold 15px sans-serif';
-      ctx.fillText('连击 ×' + (capped ? CONFIG.combo.maxCount + ' MAX' : combo), W / 2, 56);
+      outlinedText('连击 ×' + (capped ? CONFIG.combo.maxCount + ' MAX' : combo), W / 2, 56, capped ? '#ff8a5c' : '#cfe2ff');
       const remain = Math.max(0, (comboUntil - time) / CONFIG.combo.window);
       const bx = W / 2 - 36, by = 76, bw = 72, bh = 4;
       ctx.fillStyle = 'rgba(255,255,255,0.15)';
@@ -1967,30 +1939,106 @@
 
     // 静音指示
     if (!audioEnabled) {
-      ctx.fillStyle = '#8aa0c8';
       ctx.font = '12px sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'bottom';
-      ctx.fillText('静音 (M)', 14, H - 12);
+      outlinedText('静音 (M)', 14, H - 12, '#8aa0c8', 3);
     }
   }
 
-  // Boss 血条（仅 Boss 在场时绘制）
+  // 双人 HUD 个人面板（左右对称）：标签 / 火力 / 衰减条 / 命数；坠毁后置灰。
+  // 炸弹库存在左右下角的玩家角标显示，避免重复
+  function drawPlayerPanel(idx, time) {
+    const p = players[idx];
+    const left = idx === 0;
+    const ax = left ? 14 : W - 14;
+    ctx.textAlign = left ? 'left' : 'right';
+    ctx.textBaseline = 'top';
+    ctx.font = 'bold 13px sans-serif';
+    outlinedText(p.alive ? (idx === 0 ? 'P1 键盘' : 'P2 鼠标') : 'P' + (idx + 1) + ' 坠毁', ax, 12, p.alive ? p.skin.body : '#555f70');
+    if (p.alive) {
+      ctx.font = 'bold 14px sans-serif';
+      outlinedText('火力 ' + p.power + '/' + CONFIG.player.maxPower, ax, 32, '#ffd24a');
+      // 火力衰减条：剩余时间越少越红，提示赶紧拾取道具
+      if (p.power > 1) {
+        const remain = Math.max(0, (p.powerDecayAt - time) / CONFIG.player.powerDecayInterval);
+        const bw = 72, bh = 4, bx = left ? 14 : W - 14 - 72, by = 50;
+        ctx.fillStyle = 'rgba(255,255,255,0.15)';
+        ctx.fillRect(bx, by, bw, bh);
+        ctx.fillStyle = remain > 0.4 ? '#ffd24a' : '#ff5a4a';
+        if (left) ctx.fillRect(bx, by, bw * remain, bh);
+        else ctx.fillRect(bx + bw * (1 - remain), by, bw * remain, bh);
+      }
+      // 命数：缩小版玩家机图标（右侧面板向左排）
+      for (let i = 0; i < p.lives; i++) putSprite(playerSprite(p.skin), left ? ax + 8 + i * 22 : ax - 8 - i * 22, 66, 0.42);
+    }
+    ctx.textAlign = 'left';
+  }
+
+  // Boss 血条（仅 Boss 在场时绘制）：血量条 + 黄色损伤拖尾 + 阶段分界刻度。
+  // 双人版顶部两侧是个人面板（命数图标一直排到 y≈77），血条比单人版下移 14px，型号名才不会压到小飞机
   function drawBossBar() {
-    const bw = W - 60, bh = 12, bx = 30, by = 80;
-    ctx.fillStyle = 'rgba(0,0,0,0.5)';
-    ctx.fillRect(bx - 2, by - 2, bw + 4, bh + 4);
-    const r = Math.max(0, boss.hp / boss.maxHp);
+    const bw = W - 60, bh = 12, bx = 30, by = 94;
+    const r = Math.max(0, boss.hp / boss.maxHp), lag = Math.max(r, Math.min(1, boss.hpLag / boss.maxHp));
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(bx - 3, by - 3, bw + 6, bh + 6);
+    ctx.fillStyle = '#ffcf5a';
+    ctx.fillRect(bx, by, bw * lag, bh); // 损伤拖尾：黄色条慢慢追上实际血量，直观显示这一轮打掉了多少
     ctx.fillStyle = r > 0.5 ? '#e0524a' : r > 0.25 ? '#ff9a3b' : '#ff3b3b';
     ctx.fillRect(bx, by, bw * r, bh);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(bx, by, bw * r, 3); // 顶部高光
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    for (let i = 1; i < 10; i++) ctx.fillRect(bx + bw * i / 10, by, 1, bh); // 十等分刻度
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    for (const k of [1 / 3, 2 / 3]) ctx.fillRect(bx + bw * k - 0.5, by, 2, bh); // 阶段分界（血量 66% / 33%）
     ctx.font = 'bold 12px sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'bottom';
-    ctx.fillText(boss.def.name + ' Lv.' + boss.level, bx, by - 3);
+    outlinedText(boss.def.name + ' Lv.' + boss.level, bx, by - 3, '#ffffff', 3);
   }
 
-  // 左下 = P1 / 右下 = P2 的炸弹库存显示；擦弹攒槽为全队共享进度，环绕两角同步显示
+  // Boss 登场警报横幅：入场期间显示，红色警戒斜纹滚动 + WARNING 闪烁；入场后很快淡出。
+  // 进度取自 Boss 自身的帧计数（b.t），无需额外计时器 → 暂停安全
+  function drawBossWarn(b, time) {
+    const a = Math.min(1, b.t / 12) * (b.entered ? Math.max(0, 1 - (b.t - b.enterT) / 18) : 1);
+    if (a <= 0) return;
+    const y = H * 0.44, h = 78;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.fillStyle = 'rgba(24,0,8,0.6)';
+    ctx.fillRect(0, y - h / 2, W, h);
+    for (const yy of [y - h / 2 - 8, y + h / 2]) { // 上下两条滚动的警戒斜纹
+      ctx.save();
+      ctx.beginPath(); ctx.rect(0, yy, W, 8); ctx.clip();
+      ctx.fillStyle = '#7a0e1e'; ctx.fillRect(0, yy, W, 8);
+      ctx.fillStyle = '#ff4d4d';
+      for (let x = -24 + (time * 0.08) % 24; x < W + 24; x += 24) {
+        ctx.beginPath(); ctx.moveTo(x, yy + 8); ctx.lineTo(x + 10, yy); ctx.lineTo(x + 19, yy); ctx.lineTo(x + 9, yy + 8); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+    }
+    const blink = 0.82 + 0.18 * Math.sin(time * 0.014);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = 'bold 38px sans-serif'; ctx.lineJoin = 'round'; ctx.lineWidth = 6; ctx.strokeStyle = 'rgba(0,0,0,0.7)';
+    ctx.strokeText('WARNING', W / 2, y - 10);
+    ctx.fillStyle = `rgba(255,80,80,${blink})`;
+    ctx.fillText('WARNING', W / 2, y - 10);
+    // 两侧的警示三角
+    ctx.fillStyle = `rgba(255,80,80,${blink})`;
+    for (const sgn of [1, -1]) {
+      const tx = W / 2 + sgn * 150, ty = y - 10;
+      ctx.beginPath(); ctx.moveTo(tx, ty - 17); ctx.lineTo(tx + 16, ty + 13); ctx.lineTo(tx - 16, ty + 13); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#2a0008'; ctx.fillRect(tx - 2.2, ty - 8, 4.4, 12); ctx.fillRect(tx - 2.2, ty + 6.5, 4.4, 4.4); // 感叹号
+      ctx.fillStyle = `rgba(255,80,80,${blink})`;
+    }
+    ctx.font = 'bold 18px sans-serif';
+    outlinedText(b.def.name + ' 来袭 · Lv.' + b.level, W / 2, y + 22, '#ffd9d9', 3.5);
+    ctx.restore();
+  }
+
+  // 左下 = P1 / 右下 = P2 的炸弹库存角标；擦弹攒槽为全队共享进度，环绕两角同步显示。
+  // 两处均为信息展示（P1 用 Space/X 放弹，P2 左键任意位置放弹），不做点击判定
   function drawBombButton() {
     drawBombIndicator(0, P1_BTN);
     drawBombIndicator(1, P2_BTN);
@@ -1999,13 +2047,19 @@
   function drawBombIndicator(idx, btn) {
     const p = players[idx];
     const has = p.alive && p.bombs > 0;
+    if (has) drawGlow('#ff7a3b', btn.x, btn.y, btn.r + 16, 0.28); // 有库存：暖色辉光提示可用
     ctx.save();
-    ctx.globalAlpha = has ? 0.9 : 0.3;
-    ctx.fillStyle = 'rgba(255,122,59,0.22)';
+    ctx.globalAlpha = has ? 0.92 : 0.3;
+    const g = ctx.createRadialGradient(btn.x, btn.y - 10, 4, btn.x, btn.y, btn.r);
+    g.addColorStop(0, 'rgba(90,50,34,0.75)'); g.addColorStop(1, 'rgba(40,18,12,0.75)');
+    ctx.fillStyle = g;
     ctx.beginPath(); ctx.arc(btn.x, btn.y, btn.r, 0, Math.PI * 2); ctx.fill();
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.5;
     ctx.strokeStyle = has ? '#ffb066' : '#553a30';
     ctx.stroke();
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+    ctx.beginPath(); ctx.arc(btn.x, btn.y, btn.r - 4, Math.PI * 1.1, Math.PI * 1.7); ctx.stroke(); // 顶部弧形高光
     ctx.fillStyle = has ? '#ffe2cc' : '#7a5a4a';
     ctx.font = 'bold 15px sans-serif';
     ctx.textAlign = 'center';
@@ -2026,33 +2080,47 @@
     }
   }
 
-  function drawMenu() {
+  function drawMenu(time) {
     ctx.fillStyle = 'rgba(2, 3, 10, 0.55)';
     ctx.fillRect(0, 0, W, H);
+    // 两架主角机放大展示在标题上方（左 P1 蓝机 / 右 P2 银白机），喷焰持续抖动
+    for (const [skin, sx, ph] of [[PLAYER_SKINS[0], -46, 0], [PLAYER_SKINS[1], 46, 2]]) {
+      const s = playerSprite(skin);
+      ctx.save();
+      ctx.translate(W / 2 + sx, H / 2 - 190);
+      ctx.scale(1.7, 1.7);
+      flame(-2.6, 22, 12 + Math.sin(time * 0.11 + ph) * 1.6, 5.2, skin.flame);
+      flame(2.6, 22, 12 + Math.sin(time * 0.09 + 2 + ph) * 1.6, 5.2, skin.flame);
+      ctx.drawImage(s.cv, -s.w / 2, -s.h / 2, s.w, s.h);
+      ctx.restore();
+    }
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#7fb4ff';
-    ctx.font = 'bold 44px sans-serif';
-    ctx.fillText('飞机大战 · 双人版', W / 2, H / 2 - 96);
-    ctx.fillStyle = '#cfe2ff';
+    // 标题：渐变填充 + 深色描边
+    const g = ctx.createLinearGradient(0, H / 2 - 118, 0, H / 2 - 74);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(0.5, '#9fd0ff'); g.addColorStop(1, '#4aa3ff');
+    ctx.font = 'bold 42px sans-serif'; ctx.lineJoin = 'round'; ctx.lineWidth = 7; ctx.strokeStyle = 'rgba(4,10,30,0.9)';
+    ctx.strokeText('飞机大战 · 双人版', W / 2, H / 2 - 96);
+    ctx.fillStyle = g; ctx.fillText('飞机大战 · 双人版', W / 2, H / 2 - 96);
     ctx.font = '17px sans-serif';
-    ctx.fillText('P1 键盘：方向键 / WASD 移动 · Space / X 炸弹', W / 2, H / 2 - 38);
-    ctx.fillText('P2 鼠标：移动跟随 · 左键炸弹', W / 2, H / 2 - 12);
-    ctx.fillStyle = '#8aa0c8';
+    outlinedText('P1 键盘：方向键 / WASD 移动 · Space / X 炸弹', W / 2, H / 2 - 38, '#cfe2ff', 3);
+    outlinedText('P2 鼠标：移动跟随 · 左键炸弹', W / 2, H / 2 - 12, '#cfe2ff', 3);
     ctx.font = '14px sans-serif';
-    ctx.fillText('双人版需在电脑上游玩 · 双机自动开火 · 道具谁碰到归谁', W / 2, H / 2 + 16);
-    ctx.fillText('分数/连击全队共享 · 生命各 3 条 · 敌机瞄准最近的玩家', W / 2, H / 2 + 38);
-    ctx.fillStyle = '#ffe066';
+    outlinedText('双人版需在电脑上游玩 · 双机自动开火 · 道具谁碰到归谁', W / 2, H / 2 + 16, '#8aa0c8', 3);
+    outlinedText('分数/连击全队共享 · 生命各 3 条 · 敌机瞄准最近的玩家', W / 2, H / 2 + 38, '#8aa0c8', 3);
     ctx.font = 'bold 17px sans-serif';
-    if (highScore > 0) ctx.fillText('最高分 ' + highScore, W / 2, H / 2 + 68);
-    ctx.fillStyle = '#cfe2ff';
+    if (highScore > 0) outlinedText('最高分 ' + highScore, W / 2, H / 2 + 68, '#ffe066', 3);
     ctx.font = '17px sans-serif';
-    ctx.fillText('点击屏幕 / 按任意键开始 · M 静音 · P/Esc 暂停', W / 2, H / 2 + 100);
+    outlinedText('点击屏幕 / 按任意键开始 · M 静音 · P/Esc 暂停', W / 2, H / 2 + 100, '#cfe2ff', 3);
   }
 
   function drawGameOver() {
     ctx.fillStyle = 'rgba(2, 3, 10, 0.62)';
     ctx.fillRect(0, 0, W, H);
+    // 结算面板：暗底衬在文字后，任何背景上都清晰
+    const px = 44, py = H / 2 - 118, pw = W - 88, ph = 262;
+    ctx.fillStyle = 'rgba(6,9,24,0.8)'; ctx.fillRect(px, py, pw, ph);
+    ctx.strokeStyle = 'rgba(120,160,230,0.4)'; ctx.lineWidth = 1.5; ctx.strokeRect(px, py, pw, ph);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ff6b6b';
@@ -2115,7 +2183,6 @@
   }
 
   // ================= INIT =================
-  initStars();
   loadHighScore();
   reset(); // 让菜单态也有干净的实体引用（reset 内会 recomputeDiff）
   requestAnimationFrame(loop);
