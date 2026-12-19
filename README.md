@@ -114,13 +114,22 @@ python3 -m http.server 8000
 
 ```
 airplane/
-├── index.html   # 页面骨架 + <canvas>
-├── style.css    # 居中布局、响应式缩放、触摸手势处理
-├── game.js      # 全部游戏逻辑（单人版）
-└── two-player/  # 双人版（fork 自 game.js 的独立副本）
+├── index.html      # 页面骨架 + <canvas>（按序加载下面三个脚本）
+├── style.css       # 居中布局、响应式缩放、触摸手势处理
+├── gfx.js          # 绘图工具 + 预渲染精灵 + 机体 / 弹幕 / 道具造型
+├── backgrounds.js  # 6 套背景主题与切换管理
+├── game.js         # 游戏逻辑、实体、HUD
+└── two-player/     # 双人版（fork 自 game.js 的独立副本，自带全部代码）
     ├── index.html
     └── game.js
 ```
+
+绘图部分是两个独立文件，不涉及游戏状态，只靠 `game.js` 启动时注入画布和配置：
+
+| 文件 | 职责 |
+|------|------|
+| `gfx.js` | 绘图工具与预渲染素材（机体精灵 / Boss 造型 / 柔光 / 喷焰） |
+| `backgrounds.js` | 6 套背景主题（图层预渲染、循环卷动、交叉淡入切换） |
 
 `game.js` 内部分区清晰，便于阅读和扩展：
 
@@ -128,8 +137,6 @@ airplane/
 |------|------|
 | `CONFIG` | 所有可调参数（尺寸/速度/概率/血量/BPM…）集中于此 |
 | `ENEMY_TYPES` / `POWERUP_TYPES` / `FIRE_PATTERNS` / `FORMATIONS` | 敌机 / 道具 / 火力编排 / 编队数据 |
-| `GFX` | 绘图工具与预渲染素材（机体精灵 / Boss 造型 / 柔光 / 喷焰） |
-| `BACKGROUND` | 6 套背景主题（图层预渲染、循环卷动、交叉淡入切换） |
 | `AUDIO` | WebAudio 音效合成 + 双曲目 BGM 调度 |
 | `INPUT` | 键盘 / 鼠标 / 多点触摸统一输入 |
 | `STATE` | 状态机（MENU / PLAYING / PAUSED / GAMEOVER） |

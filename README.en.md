@@ -114,13 +114,22 @@ Design note: **movement and bombing are decoupled** — on mouse ("move = positi
 
 ```
 airplane/
-├── index.html   # page skeleton + <canvas>
-├── style.css    # centered layout, responsive scaling, touch handling
-├── game.js      # all game logic (single-player)
-└── two-player/  # two-player mode (an independent fork of game.js)
+├── index.html      # page skeleton + <canvas> (loads the three scripts below in order)
+├── style.css       # centered layout, responsive scaling, touch handling
+├── gfx.js          # drawing helpers + pre-rendered sprites + ship / bullet / pickup art
+├── backgrounds.js  # the 6 background themes and switching
+├── game.js         # game logic, entities, HUD
+└── two-player/     # two-player mode (an independent fork of game.js, self-contained)
     ├── index.html
     └── game.js
 ```
+
+The drawing code lives in two standalone files. They hold no game state and only receive the canvas and config from `game.js` at startup:
+
+| File | Responsibility |
+|------|----------------|
+| `gfx.js` | drawing helpers and pre-rendered assets (ship sprites / boss art / glows / flames) |
+| `backgrounds.js` | the 6 background themes (pre-rendered layers, looping scroll, cross-fade switching) |
 
 `game.js` is organized into clear sections for readability and extension:
 
@@ -128,8 +137,6 @@ airplane/
 |---------|----------------|
 | `CONFIG` | every tunable value (sizes / speeds / odds / HP / BPM…) lives here |
 | `ENEMY_TYPES` / `POWERUP_TYPES` / `FIRE_PATTERNS` / `FORMATIONS` | enemy / pickup / firepower / formation data |
-| `GFX` | drawing helpers and pre-rendered assets (ship sprites / boss art / glows / flames) |
-| `BACKGROUND` | the 6 background themes (pre-rendered layers, looping scroll, cross-fade switching) |
 | `AUDIO` | Web Audio SFX synthesis + dual-track BGM scheduler |
 | `INPUT` | unified keyboard / mouse / multi-touch input |
 | `STATE` | state machine (MENU / PLAYING / PAUSED / GAMEOVER) |

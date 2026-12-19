@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-竖屏卷轴射击游戏（飞机大战），HTML5 Canvas + 原生 JavaScript 实现。无框架、无构建步骤、无 npm 依赖、无外部资源（图形全部用 Canvas 路径绘制，音效全部用 WebAudio 合成）。源文件：`index.html`（页面骨架 + canvas）、`style.css`（居中/响应式缩放/触摸）、`game.js`（单人版全部逻辑）、`two-player/`（双人版：fork 自 game.js 的独立副本，`index.html` + `game.js`，引用 `../style.css`）。
+竖屏卷轴射击游戏（飞机大战），HTML5 Canvas + 原生 JavaScript 实现。无框架、无构建步骤、无 npm 依赖、无外部资源（图形全部用 Canvas 路径绘制，音效全部用 WebAudio 合成）。单人版源文件：`index.html`（页面骨架 + canvas，按序加载三个脚本）、`style.css`（居中/响应式缩放/触摸）、`gfx.js`（绘图工具 + 预渲染精灵 + 机体/弹幕/道具造型）、`backgrounds.js`（六套背景主题 + 切换管理）、`game.js`（游戏逻辑、实体及其 `draw()`、HUD）。`two-player/`（双人版：fork 自 game.js 的独立副本，`index.html` + `game.js` 自带全部代码，未引用 `gfx.js` / `backgrounds.js`，引用 `../style.css`）。
 
-**双人版与单人版是平行 fork，不共享代码**：单人版的改动（新内容/调平衡）需手动同步到 `two-player/game.js`。双人版要点：P1 键盘 + P2 鼠标；`players[]` 数组 + `nearestPlayer()` 瞄准；分数/连击/擦弹攒槽共享（`killScore` 带 owner 计个人贡献）；生命各 3 条全灭才结束；道具谁碰到归谁；独立高分榜（`airplane_highscore_2p`）；刷怪密度乘 `CONFIG.duo.spawnMul` 补偿；不支持触屏。**2026-12 的画面升级（预渲染精灵、六套背景）只改了单人版，`two-player/game.js` 尚未同步、仍是旧版画面。**
+**双人版与单人版是平行 fork，不共享代码**：单人版的改动（新内容/调平衡）需手动同步到 `two-player/game.js`。双人版要点：P1 键盘 + P2 鼠标；`players[]` 数组 + `nearestPlayer()` 瞄准；分数/连击/擦弹攒槽共享（`killScore` 带 owner 计个人贡献）；生命各 3 条全灭才结束；道具谁碰到归谁；独立高分榜（`airplane_highscore_2p`）；刷怪密度乘 `CONFIG.duo.spawnMul` 补偿；不支持触屏。**2026-12 的画面升级（预渲染精灵、六套背景）只改了单人版，`two-player/game.js` 尚未同步、仍是旧版画面。** 日后同步画面时，可让双人版直接加载 `gfx.js` / `backgrounds.js`（二者不依赖单人版专有状态）而不是再抄一份；但玩家精灵目前只有一种涂装，P2 银白机需要先给 `playerSprite()` 加皮肤参数。
 
 注释、UI 文案、README、commit message 均使用简体中文，请保持一致。`README.en.md` 是 `README.md` 的英文版，修改 README 内容时同步更新。
 
@@ -16,21 +16,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 # 本地运行（也可直接双击 index.html）
 python3 -m http.server 8000   # 浏览器访问 http://localhost:8000
 
-# 语法检查（仓库唯一的验证手段，无测试/linter）
-node --check game.js
+# 语法检查（仓库唯一的验证手段，无测试/linter）。注意它只查语法，查不出加载顺序错 / 引用未定义的名字——
+# 改动三个文件之间的接线后要在浏览器里实际跑一遍
+node --check gfx.js && node --check backgrounds.js && node --check game.js
 ```
 
 改动手感、数值等请改 `game.js` 顶部的 `CONFIG` 对象，不要把魔法数字散落进逻辑代码。
 
-## 架构（game.js，单一 IIFE，按注释分区）
+## 架构（单人版 = 三个按序加载的经典 script，各是一个 IIFE、按注释分区）
 
-`CONFIG` → `FIRE_PATTERNS`/`ENEMY_TYPES`/`POWERUP_TYPES`/`FORMATIONS`（数据表）→ `SETUP` → `GFX`（绘图工具与预渲染素材）→ `BACKGROUND`（背景主题）→ `AUDIO` → `INPUT` → `STATE` → `ENTITY` → `UPDATE` → `RENDER` → `LOOP`。新增代码放进对应分区；新增敌机/道具/弹幕优先在数据表加条目再接分支处理。
+`index.html` 按 `gfx.js` → `backgrounds.js` → `game.js` 加载。**必须保持经典 `<script>`，不能改成 ES modules**（要保住 file:// 双击直接打开）。各文件只暴露一个全局对象，依赖由 `game.js` 在 SETUP 分区末尾的"绘图模块接入"处注入。两个绘图模块不持有、也不读 `game.js` 的变量（Boss 造型只读传入的 Boss 实体字段），改动时保持这一点，双人版日后才能直接复用。
+
+- `gfx.js` → `window.GFX`：绘制缩放（`DPR`）、颜色/路径工具、柔光 `drawGlow()`、喷焰 `flame()`、预渲染精灵（`spr()` / `blit()` / `SPRITES` 缓存及分组释放）、离屏图层（`makeLayer()` / `scrollLayer()`），以及造型（`playerSprite()` 等精灵、敌机造型表 `ENEMY_ART`、Boss 造型表 `BOSS_ART`）。`GFX.init()` 注入画布 / 尺寸 / `CONFIG` / `ENEMY_TYPES` / `POWERUP_TYPES`（机体尺寸与配色取自类型表）。
+- `backgrounds.js` → `window.BG`：六套背景主题 `BACKGROUNDS` 与切换管理。`BG.init()` 注入 `ctx` / `W` / `H` / `CONFIG` / `floatText`，绘图工具取自全局 `GFX`。
+- `game.js`：其余全部——`CONFIG` → `FIRE_PATTERNS`/`ENEMY_TYPES`/`POWERUP_TYPES`/`FORMATIONS`（数据表）→ `SETUP`（含绘图模块接入）→ `AUDIO` → `INPUT` → `STATE` → `ENTITY` → `UPDATE` → `RENDER` → `LOOP`。实体上的 `draw()`、粒子、HUD、菜单留在这里，因为它们读的是游戏状态。
+
+改绘图工具 / 机体造型 → `gfx.js`；加背景主题 → `backgrounds.js`；其余新增代码放进 `game.js` 对应分区。新增敌机/道具/弹幕优先在数据表加条目再接分支处理。
 
 需要跨分区理解的关键机制：
 
 - **逻辑分辨率固定 480×720**，CSS 负责缩放适配。所有指针坐标必须经 `toCanvasPos()` 从屏幕坐标换算成画布坐标。
-- **绘制**：画布按实际显示精度放大绘制（`DPR` = 设备像素比 × 画布的 CSS 放大倍率，clamp 到 1..`CONFIG.gfx.maxPixelRatio`；窗口 resize 时重算并作废全部精灵 / 图层缓存），`render()` 开头 `setTransform`；逻辑坐标不变，指针换算走 CSS 尺寸不受影响。机体 / 道具 / 弹幕经 `spr()` 预渲染成离屏精灵（`SPRITES` 缓存，敌机造型表 `ENEMY_ART`、Boss 造型表 `BOSS_ART`），每帧只 `drawImage`；动态部件（喷焰 `flame()`、柔光 `drawGlow()`、核心、炮塔光、舷灯）逐帧叠加。**帧内不要用 `shadowBlur`**（开销大，用按颜色缓存的柔光代替）。受击白闪画精灵的白剪影（`whiteOf()`），且"上一闪衰减过半才再触发"——持续火力下是脉冲闪烁而非常白。
-- **背景**：`BACKGROUNDS` 共 6 套主题，每套实现 `build`（预渲染图层与精灵）/ `update` / `draw` 三个函数。图层惰性构建（`bgTheme(i)`），切走后 `dropTheme()` 释放显存（同时清掉该主题的精灵）；`bgScroll` 帧累计驱动循环卷动。**每击败一个 Boss 调 `switchBackground()` 交叉淡入到下一套**（`bgFade` 帧累计 → 暂停安全），Boss 登场时趁警报横幅期间预生成下一套；`reset()` 回到第一套。新增主题 = 在表里加一项并实现三个函数；所有背景须保持低亮度低饱和，弹幕可读性优先。
+- **绘制**：画布按实际显示精度放大绘制（`DPR` = 设备像素比 × 画布的 CSS 放大倍率，clamp 到 1..`CONFIG.gfx.maxPixelRatio`；窗口 resize 时由 `game.js` 调 `GFX.rescale()` 重算，变了再 `GFX.invalidate()` + `releaseBackground()` 作废全部精灵 / 图层缓存），`render()` 开头用 `GFX.dpr` 做 `setTransform`；逻辑坐标不变，指针换算走 CSS 尺寸不受影响。机体 / 道具 / 弹幕经 `spr()` 预渲染成离屏精灵（`SPRITES` 缓存，敌机造型表 `ENEMY_ART`、Boss 造型表 `BOSS_ART`），每帧只 `drawImage`；动态部件（喷焰 `flame()`、柔光 `drawGlow()`、核心、炮塔光、舷灯）逐帧叠加。**帧内不要用 `shadowBlur`**（开销大，用按颜色缓存的柔光代替）。受击白闪画精灵的白剪影（`whiteOf()`），且"上一闪衰减过半才再触发"——持续火力下是脉冲闪烁而非常白。
+- **背景**：`BACKGROUNDS` 共 6 套主题，每套实现 `build`（预渲染图层与精灵）/ `update` / `draw` 三个函数。图层惰性构建（`bgTheme(i)`），切走后 `dropTheme()` 释放显存（同时清掉该主题的精灵）；`bgScroll` 帧累计驱动循环卷动。**每击败一个 Boss 调 `switchBackground()` 交叉淡入到下一套**（`bgFade` 帧累计 → 暂停安全；「进入新空域」飘字也在这里发，`floatText` 经 `BG.init()` 注入），Boss 登场时趁警报横幅期间 `prebuildBackground()` 预生成下一套；`reset()` 里调 `resetBackground()` 回到第一套。新增主题 = 在表里加一项并实现三个函数；所有背景须保持低亮度低饱和，弹幕可读性优先。
 - **三套时间参数贯穿 update(dt, dms, time)**：`dt` 为归一化到 60fps 的帧数（速度乘它），`dms` 为真实毫秒（计时器累加用），`time` 为 rAF 绝对时间戳。实体普遍用"绝对时间戳到期"型计时器（`invincibleUntil`、`shieldUntil`、`powerDecayAt`、`nextFire`、`comboUntil`）——**新增此类计时器必须同时加进 `togglePause()` 恢复时的整体平移逻辑**，否则暂停期间计时照走（此前已因此修过 bug）。
 - **碰撞**：`hit()` 为中心点 + 宽高的 AABB，实体若有更小的 `hitW`/`hitH`（玩家判定核）则优先使用；道具拾取不走 `hit()`，用 30px 宽松圆形判定。
 - **难度曲线**：`wave` 每 18 秒 +1，`recomputeDiff()` 重算刷怪间隔/敌机速度/开火倍率，`pickEnemyType()` 按波次加权选敌机类型。
