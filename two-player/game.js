@@ -914,6 +914,7 @@
       this.lastFire = 0;
       this.invincibleUntil = 0;
       this.lean = 0;        // 横移侧倾量 -1..1（纯视觉，供 draw 做机身侧倾）
+      this.grazeFlash = 0;  // 擦弹圈闪光强度 0..1（纯视觉，按帧衰减）
       this.statKills = 0;    // 个人击破数（结算贡献展示）
       this.statGrazes = 0;   // 个人擦弹数（结算贡献展示）
     }
@@ -923,6 +924,7 @@
     update(dt, time) {
       if (!this.alive) return;
 
+      this.grazeFlash = Math.max(0, this.grazeFlash - 0.085 * dt); // 擦弹圈闪光按帧衰减（约 12 帧散尽）
       // 火力随时间衰减：超过一定时长未拾取道具则降一级（最低 Lv1）
       if (this.power > 1 && time >= this.powerDecayAt) {
         this.power--;
@@ -1007,6 +1009,19 @@
       dot(ctx, 0, 0, 3.8, 'rgba(8,18,36,0.6)');
       dot(ctx, 0, 0, 2.8, '#ff4d6d');
       ctx.restore();
+
+      // 擦弹圈闪光：刚有敌弹擦过时，沿擦弹圈向外荡开一道细环（简约画风不画这道环，只靠弹处的火点）
+      if (this.grazeFlash > 0 && !GFX.classic) {
+        const f = this.grazeFlash;
+        ctx.save();
+        ctx.globalAlpha = f * 0.75;
+        ctx.strokeStyle = '#7fd0ff';
+        ctx.lineWidth = 1 + f * 1.6;
+        ctx.beginPath();
+        ctx.arc(this.x, this.y, CONFIG.graze.radius + (1 - f) * 9, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
 
       // 护盾泡 + 剩余时间条（世界坐标，覆盖在玩家外圈）
       if (time < this.shieldUntil) {
@@ -1511,6 +1526,31 @@
     floaters.push({ x, y, text, color, life: 1, vy: -0.6 });
   }
 
+  // 擦弹特效：每颗敌弹第一次擦过擦弹圈时在弹处触发一次。最初版是两粒浅蓝火点四散、慢慢淡去，
+  // 改精致版时被换成了一团几帧就散的柔光，等于没了——现在两种画风都有：
+  //   简约画风 = 最初版的原样（实心圆点）；
+  //   精致画风 = 同样的两粒火点换成带柔光的光尘，再加白 / 青两色的短线火花，玩家机的擦弹圈向外荡开一道细环（环的半径
+  //               就是擦弹圈，一眼看出"刚擦过"；环画在 Player.draw 里）。
+  // 随机数走专用的 fxRand 而不是 rand：特效不占用游戏逻辑的随机流，刷怪 / 弹幕不因特效而变
+  let fxSeed = 0x5bd1e995;
+  const fxRand = (a, b) => (fxSeed = fxSeed * 16807 % 2147483647, a + (fxSeed - 1) / 2147483646 * (b - a));
+  function grazeFx(x, y, pl) {
+    // 最初版的原样：两粒浅蓝火点从弹处四散、慢慢淡去（简约画风画成实心圆点，精致画风是带柔光的光尘）
+    for (let i = 0; i < 2; i++) {
+      const a = fxRand(0, Math.PI * 2), sp = fxRand(1, 4);
+      particles.push({ kind: 'mote', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, decay: fxRand(0.02, 0.045), size: fxRand(1.5, 3.5), color: '#7fd0ff' });
+    }
+    if (GFX.classic) return; // 简约画风到此为止
+    // 精致画风再加：四向短火花 + 一点柔光，并让玩家机的擦弹圈闪光
+    for (let i = 0; i < 4; i++) { // 四向各一粒，带一点角度抖动，保证四散而不是挤在一侧
+      const a = i * Math.PI / 2 + fxRand(-0.5, 0.5), sp = fxRand(2.5, 5.5);
+      particles.push({ kind: 'spark', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, decay: fxRand(0.08, 0.13),
+        size: 1.6, drag: 0.06, color: i % 2 ? '#ffffff' : '#7fd0ff' });
+    }
+    particles.push({ kind: 'flash', x, y, life: 1, decay: 0.2, size: 11, color: '#7fd0ff' });
+    pl.grazeFlash = 1;
+  }
+
   // 爆炸：火点四散；中大型追加冲击波环 + 闪光，大型再追加旋转碎片与烟团
   function explode(x, y, color, count = 14) {
     for (let i = 0; i < count; i++) {
@@ -1599,6 +1639,12 @@
         }
         case 'flash': // 闪光：柔光团快速淡出
           drawGlow(p.color, p.x, p.y, p.size * (1.5 - p.life * 0.5), a);
+          break;
+        case 'mote': // 光尘：带柔光的小亮点，慢慢飘散淡去（擦弹火点的精致画法；简约画风已在上面转成普通圆点）
+          drawGlow(p.color, p.x, p.y, p.size * 3.4, a * 0.7);
+          ctx.globalAlpha = a;
+          ctx.fillStyle = '#eaffff';
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.size * 0.6 * (0.4 + 0.6 * p.life), 0, Math.PI * 2); ctx.fill();
           break;
         case 'spark': // 火花：沿速度方向拖出的短线
           ctx.globalAlpha = a;
@@ -1779,7 +1825,7 @@
           grazeCount++;
           p.statGrazes++;
           addScore(CONFIG.graze.score);
-          particles.push({ kind: 'flash', x: eb.x, y: eb.y, life: 1, decay: 0.2, size: 11, color: '#7fd0ff' }); // 擦弹火花
+          grazeFx(eb.x, eb.y, p); // 擦弹特效
           if (time - grazeSfxAt > 90) { grazeSfxAt = time; SFX.graze(); }
           // 擦弹攒槽：攒满奖励炸弹（满库存转奖励分）——奖励归完成第 30 擦的玩家
           grazeAcc++;
