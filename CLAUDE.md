@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-竖屏卷轴射击游戏（飞机大战），HTML5 Canvas + 原生 JavaScript 实现。无框架、无构建步骤、无 npm 依赖、无外部资源（图形全部用 Canvas 路径绘制，音效全部用 WebAudio 合成）。单人版源文件：`index.html`（页面骨架 + canvas，按序加载三个脚本）、`style.css`（居中/响应式缩放/触摸）、`gfx.js`（绘图工具 + 预渲染精灵 + 机体/弹幕/道具造型）、`backgrounds.js`（六套背景主题 + 切换管理）、`game.js`（游戏逻辑、实体及其 `draw()`、HUD）。`two-player/`（双人版：`index.html` + `game.js`——逻辑是单人版的独立副本，绘图直接引用上级目录的 `gfx.js` / `backgrounds.js`、与单人版共用同一份文件；样式引用 `../style.css`）。
+竖屏卷轴射击游戏（飞机大战），HTML5 Canvas + 原生 JavaScript 实现。无框架、无构建步骤、无 npm 依赖、无外部资源（图形全部用 Canvas 路径绘制，音效全部用 WebAudio 合成）。单人版源文件：`index.html`（页面骨架 + canvas，按序加载脚本）、`style.css`（居中/响应式缩放/触摸）、`gfx.js`（绘图工具 + 预渲染精灵 + 机体/弹幕/道具造型）、`backgrounds.js`（六套背景主题 + 切换管理）、`styles/`（画风包：`classic.js` 简约等，每种画风一个文件）、`game.js`（游戏逻辑、实体及其 `draw()`、HUD）。`two-player/`（双人版：`index.html` + `game.js`——逻辑是单人版的独立副本，绘图直接引用上级目录的 `gfx.js` / `backgrounds.js` / `styles/`、与单人版共用同一份文件；样式引用 `../style.css`）。
 
 **双人版的逻辑代码是单人版的平行 fork，不共享**：单人版逻辑的改动（新内容/调平衡）需手动同步到 `two-player/game.js`。**绘图则两版共用 `gfx.js` / `backgrounds.js`**：改造型、背景、绘图工具对两版同时生效，不需要同步（所以这两个文件不得依赖任何一版的游戏状态）。双人版要点：P1 键盘（蓝机）+ P2 鼠标（银白机）；`players[]` 数组 + `nearestPlayer()` 瞄准；分数/连击/擦弹攒槽共享（`killScore` 带 owner 计个人贡献）；生命各 3 条全灭才结束；道具谁碰到归谁；独立高分榜（`airplane_highscore_2p`）；刷怪密度乘 `CONFIG.duo.spawnMul` 补偿；不支持触屏。画面已于 2026-12-19 与单人版同步。**同步逻辑代码时**：以 fork 点为基线做三方合并（`git merge-file`）并逐块核对冲突，再比对新旧双人版在脚本化场景下的逻辑状态——手抄同步出过笔误，自动合并则会带进单数的 `player` 之类引用，两种方式都要靠实际运行来把关。
 
@@ -25,20 +25,21 @@ node --check gfx.js && node --check backgrounds.js && node --check game.js && no
 
 ## 架构（单人版 = 三个按序加载的经典 script，各是一个 IIFE、按注释分区）
 
-`index.html` 按 `gfx.js` → `backgrounds.js` → `game.js` 加载。**必须保持经典 `<script>`，不能改成 ES modules**（要保住 file:// 双击直接打开）。各文件只暴露一个全局对象，依赖由 `game.js` 在 SETUP 分区末尾的"绘图模块接入"处注入。两个绘图模块不持有、也不读 `game.js` 的变量（Boss 造型只读传入的 Boss 实体字段），改动时保持这一点，双人版日后才能直接复用。
+`index.html` 按 `gfx.js` → `backgrounds.js` → `styles/*.js`（画风包）→ `game.js` 加载。**必须保持经典 `<script>`，不能改成 ES modules**（要保住 file:// 双击直接打开）。各模块只暴露一个全局对象（画风包不暴露全局，只在加载时登记），依赖由 `game.js` 在 SETUP 分区末尾的"绘图模块接入"处注入。两个绘图模块不持有、也不读 `game.js` 的变量（Boss 造型只读传入的 Boss 实体字段），改动时保持这一点，双人版日后才能直接复用。
 
 - `gfx.js` → `window.GFX`：绘制缩放（`DPR`）、颜色/路径工具、柔光 `drawGlow()`、喷焰 `flame()`、预渲染精灵（`spr()` / `blit()` / `SPRITES` 缓存及分组释放）、离屏图层（`makeLayer()` / `scrollLayer()`），以及造型（`playerSprite(skin)` 玩家精灵、`playerSkin` 缺省涂装、僚机 / 弹幕 / 道具精灵，敌机造型表 `ENEMY_ART`、Boss 造型表 `BOSS_ART`）。`GFX.init()` 注入画布 / 尺寸 / `CONFIG` / `ENEMY_TYPES` / `POWERUP_TYPES`（机体尺寸与配色取自类型表）。
 - `backgrounds.js` → `window.BG`：六套背景主题 `BACKGROUNDS` 与切换管理。`BG.init()` 注入 `ctx` / `W` / `H` / `CONFIG` / `floatText`，绘图工具取自全局 `GFX`。
+- `styles/*.js` → 画风包（不暴露全局）：`classic.js`（简约）等，每个文件一种画风——`GFX.addStyle()` 登记造型与钩子、`BG.addStyle()` 登记背景主题表，详见下方"画风"一条。
 - `game.js`：其余全部——`CONFIG` → `FIRE_PATTERNS`/`ENEMY_TYPES`/`POWERUP_TYPES`/`FORMATIONS`（数据表）→ `SETUP`（含绘图模块接入）→ `AUDIO` → `INPUT` → `STATE` → `ENTITY` → `UPDATE` → `RENDER` → `LOOP`。实体上的 `draw()`、粒子、HUD、菜单留在这里，因为它们读的是游戏状态。
-- `two-player/game.js`：逻辑同 `game.js` 的双人变体，SETUP 末尾有同一套"绘图模块接入"；`two-player/index.html` 先加载 `../gfx.js`、`../backgrounds.js`。玩家涂装在 `PLAYER_SKINS`：P1 直接用 `GFX.playerSkin`，P2 用 `Object.assign` 在其上覆盖成银白机，喷焰与主弹颜色也随涂装走；新增涂装时 `key` 不能重复（精灵按 `key` 缓存）。
+- `two-player/game.js`：逻辑同 `game.js` 的双人变体，SETUP 末尾有同一套"绘图模块接入"；`two-player/index.html` 先加载 `../gfx.js`、`../backgrounds.js`、`../styles/*.js`。玩家涂装在 `PLAYER_SKINS`：P1 直接用 `GFX.playerSkin`，P2 用 `Object.assign` 在其上覆盖成银白机，喷焰与主弹颜色也随涂装走；新增涂装时 `key` 不能重复（精灵按 `key` 缓存）。
 
-改绘图工具 / 机体造型 → `gfx.js`（两版同时生效）；加背景主题 → `backgrounds.js`（同）；其余新增代码放进 `game.js` 对应分区，双人版的逻辑改动要同步到 `two-player/game.js`。新增敌机/道具/弹幕优先在数据表加条目再接分支处理。
+改绘图工具 / 机体造型 → `gfx.js`（两版同时生效）；加背景主题 → `backgrounds.js`（同）；加画风 → 新建 `styles/<id>.js`，并在两个 `index.html` 里各加一行 `<script>`（同）；其余新增代码放进 `game.js` 对应分区，双人版的逻辑改动要同步到 `two-player/game.js`。新增敌机/道具/弹幕优先在数据表加条目再接分支处理。
 
 需要跨分区理解的关键机制：
 
 - **逻辑分辨率固定 480×720**，CSS 负责缩放适配。所有指针坐标必须经 `toCanvasPos()` 从屏幕坐标换算成画布坐标。
 - **绘制**：画布按实际显示精度放大绘制（`DPR` = 设备像素比 × 画布的 CSS 放大倍率，clamp 到 1..`CONFIG.gfx.maxPixelRatio`；窗口 resize 时由 `game.js` 调 `GFX.rescale()` 重算，变了再 `GFX.invalidate()` + `releaseBackground()` 作废全部精灵 / 图层缓存），`render()` 开头用 `GFX.dpr` 做 `setTransform`；逻辑坐标不变，指针换算走 CSS 尺寸不受影响。机体 / 道具 / 弹幕经 `spr()` 预渲染成离屏精灵（`SPRITES` 缓存，敌机造型表 `ENEMY_ART`、Boss 造型表 `BOSS_ART`），每帧只 `drawImage`；动态部件（喷焰 `flame()`、柔光 `drawGlow()`、核心、炮塔光、舷灯）逐帧叠加。**帧内不要用 `shadowBlur`**（开销大，用按颜色缓存的柔光代替）。受击白闪画精灵的白剪影（`whiteOf()`），且"上一闪衰减过半才再触发"——持续火力下是脉冲闪烁而非常白。
-- **背景**：`BACKGROUNDS` 共 6 套主题，每套实现 `build`（预渲染图层与精灵）/ `update` / `draw` 三个函数。图层惰性构建（`bgTheme(i)`），切走后 `dropTheme()` 释放显存（同时清掉该主题的精灵）；`bgScroll` 帧累计驱动循环卷动。**每击败一个 Boss 调 `switchBackground()` 交叉淡入到下一套**（`bgFade` 帧累计 → 暂停安全；「进入新空域」飘字也在这里发，`floatText` 经 `BG.init()` 注入），Boss 登场时趁警报横幅期间 `prebuildBackground()` 预生成下一套；`reset()` 里调 `resetBackground()` 回到第一套。新增主题 = 在表里加一项并实现三个函数；所有背景须保持低亮度低饱和，弹幕可读性优先。
+- **背景**：`BACKGROUNDS` 共 6 套主题，每套实现 `build`（预渲染图层与精灵）/ `update` / `draw` 三个函数。图层惰性构建（`bgTheme(i)`），切走后 `dropTheme()` 释放显存（同时清掉该主题的精灵）；`bgScroll` 帧累计驱动循环卷动。**每击败一个 Boss 调 `switchBackground()` 交叉淡入到下一套**（`bgFade` 帧累计 → 暂停安全；「进入新空域」飘字也在这里发，`floatText` 经 `BG.init()` 注入），Boss 登场时趁警报横幅期间 `prebuildBackground()` 预生成下一套；`reset()` 里调 `resetBackground()` 回到第一套。新增主题 = 在表里加一项并实现三个函数（画风包的主题表是同一套接口，经 `BG.addStyle()` 登记；只有内建主题在重建时换随机种子，画风包的背景须自带固定种子的随机数）；所有背景须保持低亮度低饱和，弹幕可读性优先。
 - **三套时间参数贯穿 update(dt, dms, time)**：`dt` 为归一化到 60fps 的帧数（速度乘它），`dms` 为真实毫秒（计时器累加用），`time` 为 rAF 绝对时间戳。实体普遍用"绝对时间戳到期"型计时器（`invincibleUntil`、`shieldUntil`、`powerDecayAt`、`nextFire`、`comboUntil`）——**新增此类计时器必须同时加进 `togglePause()` 恢复时的整体平移逻辑**，否则暂停期间计时照走（此前已因此修过 bug）。
 - **碰撞**：`hit()` 为中心点 + 宽高的 AABB，实体若有更小的 `hitW`/`hitH`（玩家判定核）则优先使用；道具拾取不走 `hit()`，用 30px 宽松圆形判定。
 - **难度曲线**：`wave` 每 18 秒 +1，`recomputeDiff()` 重算刷怪间隔/敌机速度/开火倍率，`pickEnemyType()` 按波次加权选敌机类型。
@@ -46,4 +47,7 @@ node --check gfx.js && node --check backgrounds.js && node --check game.js && no
 - **输入设计原则：走位与放炸弹解耦**——键盘移动 + Space/X 炸弹；鼠标移动即走位、左键任意位置 = 炸弹；触屏第一指 = 移动指（`input.touchId` 认领）、第二指落下 = 炸弹，另有右下角炸弹按钮。指针仅在"近期活跃"（1500ms 内移动过）时才接管走位，避免静止指针吸走飞机。改动输入时不得破坏这一对等与解耦。
 - **音频**：全部 WebAudio 合成（`SFX` 音效 + lookahead 调度的 BGM 循环：卡农 + 每个 Boss 型号一首专属曲，登场时 `setTrack(boss.type)`，型号名即曲目键）。受浏览器自动播放策略限制，需在用户手势中 `resumeAudio()` 解锁。
 - **持久化**：最高分存 localStorage（key `airplane_highscore`），不可用时静默降级。
-- **画风切换（精致 / 简约）**：两版共用，默认「精致」。`gfx.js` 里有 `style` 开关（`GFX.setStyle('modern' | 'classic')`，随时可切）：玩家机 / 敌机 / 弹幕 / 道具 / Boss 在「简约」下走最初版（2026-09 之前，提交 `9213469`）的画法——带 `c.` 前缀的独立精灵键、`CLASSIC_ENEMY_ART` / `CLASSIC_BOSS_ART`，造型与配色照旧、只加一圈细描边；背景换成「夜空渐变 + 星星」且不换景（`backgrounds.js` 里 `switchBackground()` 只推进序号）。**造型表随画风变：`GFX.ENEMY_ART` / `GFX.BOSS_ART` 是 getter，必须每次经 `GFX.` 现取，不要解构后长期持有。** 设置存 localStorage（key `airplane_style`，两版共用），入口是标题页 / 暂停页的按钮和 `V` 键（`gfxStyle` / `toggleStyle()` / `drawStyleButton()`，两版的 game.js 各一份，需同步）。**新增绘图分支时两种画风都要照顾**：简约画风的要点是"纯色多边形 + 圆点"，别往里加细节；它自身不消耗 `Math.random`（星星用固定种子摆放）。注意精致画风的背景在 `update` 里会持续取随机数、与游戏逻辑共用同一条随机流，所以**跨画风逐帧比对逻辑状态没有意义**（回归比对要在同一画风内做）。擦弹特效 `grazeFx()`（UPDATE 分区，两版的 game.js 各一份、需同步）两种画风都会从弹处迸出最初版的那两粒浅蓝火点，精致画风再加短线火花与玩家机的擦弹圈闪光环（`Player.grazeFlash`，按帧衰减）；它的随机数走专用的 `fxRand`，**不占游戏的随机流**——新增纯特效照这个做，否则回归比对会出现假差异。
+- **画风（画风包机制）**：两版共用，默认「精致」（`'modern'`，内建在 `gfx.js` / `backgrounds.js` 里）。其余画风各是一个**画风包**（`styles/<id>.js`）：加载时 `GFX.addStyle({ id, name, tag, … })` 登记造型与钩子、`BG.addStyle(id, { themes, cycle, vignette })` 登记背景主题表。包里的项都可选，没给的落到精致画风的实现；完整清单写在 `gfx.js` 顶部的"画风"注释里（各精灵 / `ENEMY_ART` `BOSS_ART` 造型表 / `flame` `glow` `bossCore` `particle` `grazeRing` 画法 / `playerJets` `playerLights` 位置 / `grid` 等开关 / `init(deps)` `invalidate()`）。现有的包：`classic.js` 简约（最初版——2026-09 之前、提交 `9213469` 的画法：纯色多边形 + 圆点、一片星空不换景；受众里有孩子，他们喜欢这一版）。
+  - **随画风走的东西都是 getter，必须每次经 `GFX.` 现取，不要解构后长期持有**：`GFX.ENEMY_ART` / `GFX.BOSS_ART`、`GFX.crisp`（像素类画风）、`GFX.playerJets` / `playerLights` 等。两版 game.js 里只留"与玩法有关的表现"（无敌闪烁、判定核、护盾、擦弹、悬浮炮充能警示环）和各处钩子，**不写任何一种画风的专用代码**。
+  - 设置存 localStorage（key `airplane_style`，两版共用），入口是标题页 / 暂停页的**画风选择条**（每种画风一个小方块，点哪个换哪个）和 `V` 键（换下一种）：`gfxStyle` / `applyStyle()` / `toggleStyle()` / `drawStyleButton()`，两版的 game.js 各一份、需同步。
+  - **新增画风包**：照一份现有的包改。画风包（含它的背景）**不得占用游戏逻辑的随机流**——要随机数就用自带种子的伪随机数。注意精致画风的背景在 `update` 里会持续取 `Math.random`、与游戏逻辑共用同一条随机流，所以**跨画风逐帧比对逻辑状态没有意义**（回归比对要在同一画风内做：`STYLE=<画风 id> node verify.mjs`）。擦弹特效 `grazeFx()`（UPDATE 分区，两版的 game.js 各一份、需同步）两种画风都会从弹处迸出最初版的那两粒浅蓝火点，精致画风再加短线火花与玩家机的擦弹圈闪光环（`Player.grazeFlash`，按帧衰减）；它的随机数走专用的 `fxRand`，**不占游戏的随机流**——新增纯特效照这个做，否则回归比对会出现假差异。

@@ -564,7 +564,7 @@
   window.addEventListener('keydown', (e) => {
     const k = e.key.length === 1 ? e.key.toLowerCase() : e.key.toLowerCase();
     if (k === 'm') { toggleMute(); return; }
-    if (k === 'v') { toggleStyle(); return; } // 切换画面：精致 / 简约
+    if (k === 'v') { toggleStyle(); return; } // 切换画面：换下一种画风
     if (k === 'p' || k === 'escape') { togglePause(); e.preventDefault(); return; }
     if ((k === ' ' || k === 'x') && state === 'PLAYING') { useBomb(); e.preventDefault(); return; }
     input.keys[k] = true;
@@ -587,7 +587,7 @@
   canvas.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return; // 仅响应左键
     if (state !== 'PLAYING') {
-      if (styleButtonHit(e.clientX, e.clientY)) return; // 点在画风切换按钮上：只切换，不开局
+      if (styleButtonHit(e.clientX, e.clientY)) return; // 点在画风选择条上：只切换，不开局
       const p = toCanvasPos(e.clientX, e.clientY);
       input.pointerX = p.x; input.pointerY = p.y;
       input.lastPointer = e.timeStamp;
@@ -603,7 +603,7 @@
     if (state !== 'PLAYING') {
       // 菜单 / 结束：任意触摸开始游戏，并把该指认领为移动指
       const t = e.changedTouches[0];
-      if (styleButtonHit(t.clientX, t.clientY)) return; // 点在画风切换按钮上：只切换，不开局
+      if (styleButtonHit(t.clientX, t.clientY)) return; // 点在画风选择条上：只切换，不开局
       const p = toCanvasPos(t.clientX, t.clientY);
       input.touchId = t.identifier;
       input.pointerX = p.x; input.pointerY = p.y;
@@ -701,38 +701,55 @@
     try { localStorage.setItem(HS_KEY, String(highScore)); } catch (e) {}
   }
 
-  // 加分并同步刷新最高分 / 新纪录标记
-  // 画风设置（localStorage 持久化，单人版与双人版共用同一个键）：'modern' 精致（默认）/ 'classic' 简约（2026-09 之前最初版的画法）。
-  // 造型与背景都在 gfx.js / backgrounds.js 里按画风分支；这里只负责记住设置、提供切换入口（菜单 / 暂停时的按钮 + V 键）
+  // 画风设置（localStorage 持久化，单人版与双人版共用同一个键）：缺省 'modern' 精致，其余画风由 styles/ 下的画风包登记
+  // （GFX.styles 给出各自的 id 与名称）。造型与背景都在 gfx.js / backgrounds.js / 画风包里按画风分派；这里只负责记住设置、
+  // 提供切换入口（菜单 / 暂停时的画风选择条 + V 键换下一种）
   const STYLE_KEY = 'airplane_style';
   let gfxStyle = 'modern';
   function applyStyle(name) {
-    gfxStyle = name === 'classic' ? 'classic' : 'modern';
-    GFX.setStyle(gfxStyle);
+    gfxStyle = GFX.setStyle(name); // 未登记的画风落回精致
     BG.setStyle(gfxStyle);
   }
-  function toggleStyle() {
-    applyStyle(gfxStyle === 'classic' ? 'modern' : 'classic');
-    try { localStorage.setItem(STYLE_KEY, gfxStyle); } catch (e) {} // localStorage 不可用时只在本局内生效
+  function saveStyle() { try { localStorage.setItem(STYLE_KEY, gfxStyle); } catch (e) {} } // localStorage 不可用时只在本局内生效
+  function toggleStyle() { // 换到下一种画风（循环）
+    const list = GFX.styles;
+    applyStyle(list[(list.findIndex((s) => s.id === gfxStyle) + 1) % list.length].id);
+    saveStyle();
   }
-  // 画风切换按钮：整条可点（菜单 / 暂停时显示），V 键等效；点它只切换、不开局
-  const STYLE_BTN = { x: W / 2 - 140, y: H / 2 + 126, w: 280, h: 34 };
+  // 画风选择条：每种画风一个小方块、一行排开（菜单 / 暂停时显示），点哪个换哪个；V 键 = 换下一种。点在方块上只切换、不开局
+  const STYLE_BAR = { x: 16, y: H / 2 + 126, w: W - 32, h: 34 };
+  function styleChips() { // 各方块的位置：整体居中；画风多时收窄（这一行放得下 8 种）
+    const list = GFX.styles, gap = 6, w = Math.min(96, Math.floor((STYLE_BAR.w - (list.length - 1) * gap) / list.length));
+    const x0 = STYLE_BAR.x + (STYLE_BAR.w - (list.length * w + (list.length - 1) * gap)) / 2;
+    return list.map((s, i) => ({ id: s.id, tag: s.tag, x: x0 + i * (w + gap), y: STYLE_BAR.y, w, h: STYLE_BAR.h }));
+  }
   function styleButtonHit(clientX, clientY) {
     const p = toCanvasPos(clientX, clientY);
-    if (p.x < STYLE_BTN.x || p.x > STYLE_BTN.x + STYLE_BTN.w || p.y < STYLE_BTN.y || p.y > STYLE_BTN.y + STYLE_BTN.h) return false;
-    toggleStyle();
-    return true;
+    for (const c of styleChips()) {
+      if (p.x < c.x || p.x > c.x + c.w || p.y < c.y || p.y > c.y + c.h) continue;
+      applyStyle(c.id);
+      saveStyle();
+      return true;
+    }
+    return false;
   }
   function drawStyleButton() {
-    ctx.fillStyle = 'rgba(8,14,40,0.7)';
-    ctx.fillRect(STYLE_BTN.x, STYLE_BTN.y, STYLE_BTN.w, STYLE_BTN.h);
-    ctx.strokeStyle = 'rgba(120,160,230,0.5)'; ctx.lineWidth = 1.2;
-    ctx.strokeRect(STYLE_BTN.x, STYLE_BTN.y, STYLE_BTN.w, STYLE_BTN.h);
-    ctx.font = '15px sans-serif';
-    outlinedText('画面：' + (gfxStyle === 'classic' ? '简约' : '精致') + '　·　按 V 或点这里切换', W / 2, STYLE_BTN.y + STYLE_BTN.h / 2 + 1, '#cfe2ff', 3);
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const c of styleChips()) {
+      const on = c.id === gfxStyle;
+      ctx.fillStyle = on ? 'rgba(64,120,220,0.9)' : 'rgba(8,14,40,0.7)';
+      ctx.fillRect(c.x, c.y, c.w, c.h);
+      ctx.strokeStyle = on ? '#cfe2ff' : 'rgba(120,160,230,0.5)'; ctx.lineWidth = on ? 2 : 1.2;
+      ctx.strokeRect(c.x, c.y, c.w, c.h);
+      ctx.font = (on ? 'bold ' : '') + '15px sans-serif';
+      outlinedText(c.tag, c.x + c.w / 2, c.y + c.h / 2 + 1, on ? '#ffffff' : '#cfe2ff', 3);
+    }
+    ctx.font = '13px sans-serif';
+    outlinedText('画面：点击切换，或按 V 换下一种', W / 2, STYLE_BAR.y + STYLE_BAR.h + 17, '#8aa0c8', 3);
   }
   applyStyle((() => { try { return localStorage.getItem(STYLE_KEY) || 'modern'; } catch (e) { return 'modern'; } })()); // 开局前先套用上次的选择
 
+  // 加分并同步刷新最高分 / 新纪录标记
   function addScore(n) {
     score += n;
     if (score > highScore) { highScore = score; newRecord = true; }
@@ -1000,38 +1017,31 @@
       // 无敌期间闪烁
       if (time < this.invincibleUntil && Math.floor(time / 90) % 2 === 0) return;
       for (const o of this.options) o.draw(time); // 僚机先画，机身覆盖其上，闪烁与机身同步
+      const jets = GFX.playerJets; // 喷口与航行灯的位置随画风走（缺省是精致画风的机身）
       ctx.save();
-      ctx.translate(this.x, this.y);
-      // 横移时机身侧倾：压窄 + 机头略偏向转向侧（纯视觉，判定核不受影响）
-      ctx.transform(1, 0, -this.lean * 0.14, 1, 0, 0);
-      ctx.scale(1 - Math.abs(this.lean) * 0.14, 1);
+      ctx.translate(...GFX.snap(this.x, this.y, playerSprite())); // 像素类画风：机身左上角吸附到像素格上（喷焰 / 航行灯跟着同一个原点走）
+      // 横移时机身侧倾：压窄 + 机头略偏向转向侧（纯视觉，判定核不受影响；像素类画风不做——斜切会糊掉像素）
+      if (!GFX.crisp) {
+        ctx.transform(1, 0, -this.lean * 0.14, 1, 0, 0);
+        ctx.scale(1 - Math.abs(this.lean) * 0.14, 1);
+      }
       // 双发喷焰（持续抖动，侧移时略收短 = 推力转向）
       const flick = Math.sin(time * 0.11) * 1.6 + Math.sin(time * 0.037) * 1.2;
       const len = 10 + flick - Math.abs(this.lean) * 2.5;
-      flame(-2.6, 22, len, 5.2, '#4aa3ff');
-      flame(2.6, 22, len + Math.sin(time * 0.09 + 2) * 1.3, 5.2, '#4aa3ff');
+      flame(jets[0][0], jets[0][1], len, 5.2, '#4aa3ff');
+      flame(jets[1][0], jets[1][1], len + Math.sin(time * 0.09 + 2) * 1.3, 5.2, '#4aa3ff');
       blit(playerSprite(), 0, 0);
       // 航行灯：左红右绿交替闪烁
-      const blink = Math.floor(time / 420) % 2 === 0;
-      drawGlow(blink ? '#ff4d4d' : '#4dff88', blink ? -20 : 20, 14.5, 6, 0.85);
+      const blink = Math.floor(time / 420) % 2 === 0, light = GFX.playerLights[blink ? 0 : 1];
+      drawGlow(blink ? '#ff4d4d' : '#4dff88', light[0], light[1], 6, 0.85);
 
       // 判定核指示点（让玩家看清真实受击范围）
       dot(ctx, 0, 0, 3.8, 'rgba(8,18,36,0.6)');
       dot(ctx, 0, 0, 2.8, '#ff4d6d');
       ctx.restore();
 
-      // 擦弹圈闪光：刚有敌弹擦过时，沿擦弹圈向外荡开一道细环（简约画风不画这道环，只靠弹处的火点）
-      if (this.grazeFlash > 0 && !GFX.classic) {
-        const f = this.grazeFlash;
-        ctx.save();
-        ctx.globalAlpha = f * 0.75;
-        ctx.strokeStyle = '#7fd0ff';
-        ctx.lineWidth = 1 + f * 1.6;
-        ctx.beginPath();
-        ctx.arc(this.x, this.y, CONFIG.graze.radius + (1 - f) * 9, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
+      // 擦弹圈闪光：刚有敌弹擦过时，沿擦弹圈向外荡开一道细环（画法随画风走；不画这道环的画风 GFX.grazeRing 为 null）
+      if (this.grazeFlash > 0 && GFX.grazeRing) GFX.grazeRing(this.x, this.y, CONFIG.graze.radius + (1 - this.grazeFlash) * 9, this.grazeFlash);
 
       // 护盾泡 + 剩余时间条（世界坐标，覆盖在玩家外圈）
       if (time < this.shieldUntil) {
@@ -1098,16 +1108,17 @@
     draw(time) {
       const pulse = 1 + Math.sin(time / 160 + this.phase) * 0.12;
       ctx.save();
-      ctx.translate(this.x, this.y);
+      ctx.translate(...GFX.snap(this.x, this.y, optionSprite()));
       drawGlow('#4aa3ff', 0, 0, 14, 0.6);
-      ctx.scale(pulse, pulse);
-      // 旋转陀螺环（三段弧）
-      ctx.rotate(time * 0.004 + this.phase);
-      ctx.strokeStyle = 'rgba(170,224,255,0.95)'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
-      for (let i = 0; i < 3; i++) {
-        ctx.beginPath(); ctx.arc(0, 0, 8.6, i * Math.PI * 2 / 3, i * Math.PI * 2 / 3 + 1.5); ctx.stroke();
+      if (!GFX.crisp) ctx.scale(pulse, pulse); // 像素类画风不做脉动缩放（会糊掉像素）
+      if (GFX.optionRing) { // 旋转陀螺环（三段弧）
+        ctx.rotate(time * 0.004 + this.phase);
+        ctx.strokeStyle = 'rgba(170,224,255,0.95)'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+        for (let i = 0; i < 3; i++) {
+          ctx.beginPath(); ctx.arc(0, 0, 8.6, i * Math.PI * 2 / 3, i * Math.PI * 2 / 3 + 1.5); ctx.stroke();
+        }
+        ctx.rotate(-(time * 0.004 + this.phase));
       }
-      ctx.rotate(-(time * 0.004 + this.phase));
       blit(optionSprite(), 0, 0);
       ctx.restore();
     }
@@ -1240,18 +1251,18 @@
 
     draw(time) {
       const { x, y, w, h } = this;
+      const s = enemySprite(this.type);
       ctx.save();
-      ctx.translate(x, y);
+      ctx.translate(...GFX.snap(x, y, s)); // 像素类画风：吸附到像素格上，画面不发虚
       // 自爆机机头始终朝向行进方向（侧向巡航 / 锁定冲刺），其余敌机保持机头朝下
       if (this.def.dive) {
         const dashing = this.locked && this.lockT >= this.def.dive.windup;
         const dxv = dashing ? this.dashVx : this.vx;
         const dyv = dashing ? this.diveVy : this.speed * DIFF.enemySpeedMul;
         if (dxv || dyv) ctx.rotate(Math.atan2(dxv, dyv)); // 机头默认朝 +y，旋到行进方向
-      } else if (this.def.hover) {
-        ctx.rotate((this.t || 0) * 0.012); // 悬浮炮：装甲环缓慢自转
+      } else if (this.def.hover && !GFX.crisp) { // 悬浮炮：装甲环缓慢自转（像素类画风不自转——旋转会糊掉像素）
+        ctx.rotate((this.t || 0) * 0.012);
       }
-      const s = enemySprite(this.type);
       const hot = this.locked && Math.floor(time / 80) % 2 === 0; // 自爆锁定后白热闪烁示警
       // 喷焰（画在机身下层；自爆机锁定后喷焰拉长）
       const flick = Math.sin(time * 0.13 + this.phase) * 1.2;
@@ -1264,8 +1275,10 @@
         if (this.flash > 0) blit(s, 0, 0, 0, this.flash * 0.6, whiteOf(s)); // 受击白闪
       }
 
-      // 悬浮炮：红色发光核心（提升辨识度）
-      if (this.def.hover) {
+      // 悬浮炮：红色发光核心（提升辨识度）。造型表给了 fx 的画风在这里画自己的逐帧小部件（核心也在里面画）
+      const fx = GFX.ENEMY_ART[this.type].fx;
+      if (fx) fx(this, time);
+      if (this.def.hover && GFX.hoverCore) {
         const pulse = 1 + Math.sin(time / 130) * 0.12;
         drawGlow('#ff5a4a', 0, 0, 17 * pulse, 0.75);
         const g = ctx.createRadialGradient(-1, -1.5, 0.5, 0, 0, 6.5 * pulse);
@@ -1305,8 +1318,7 @@
     }
     update(dt) { this.x += this.vx * dt; this.y += this.vy * dt; }
     draw() {
-      const s = ebSprite();
-      ctx.drawImage(s.cv, this.x - s.w / 2, this.y - s.h / 2, s.w, s.h);
+      blit(ebSprite(), this.x, this.y);
     }
   }
 
@@ -1326,9 +1338,9 @@
       const d = this.def, ph = time / 150 + this.phase;
       const pulse = 1 + Math.sin(ph) * 0.1;
       ctx.save();
-      ctx.translate(this.x, this.y);
+      ctx.translate(...GFX.snap(this.x, this.y, powerupSprite(this.type)));
       drawGlow(d.glow, 0, 0, 22 * pulse, 0.65 + Math.sin(ph) * 0.15);
-      ctx.scale(pulse, pulse);
+      if (!GFX.crisp) ctx.scale(pulse, pulse); // 像素类画风不做脉动缩放（会糊掉像素）
       blit(powerupSprite(this.type), 0, 0);
       // 环绕光点（两颗对转）
       const a = time * 0.005 + this.phase;
@@ -1538,7 +1550,7 @@
       const a = fxRand(0, Math.PI * 2), sp = fxRand(1, 4);
       particles.push({ kind: 'mote', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 1, decay: fxRand(0.02, 0.045), size: fxRand(1.5, 3.5), color: '#7fd0ff' });
     }
-    if (GFX.classic) return; // 简约画风到此为止
+    if (!GFX.grazeSparks) return; // 不出火花的画风到此为止
     // 精致画风再加：四向短火花 + 一点柔光，并让玩家机的擦弹圈闪光
     for (let i = 0; i < 4; i++) { // 四向各一粒，带一点角度抖动，保证四散而不是挤在一侧
       const a = i * Math.PI / 2 + fxRand(-0.5, 0.5), sp = fxRand(2.5, 5.5);
@@ -1620,9 +1632,10 @@
   function drawParticles() {
     for (const p of particles) {
       const a = Math.max(0, p.life);
-      // 简约画风：烟团 / 火花 / 碎片一律画成最初版那种圆点（冲击波与闪光本来就是简单图形，照旧）
-      const kind = GFX.classic && p.kind !== 'ring' && p.kind !== 'flash' ? '' : p.kind;
-      switch (kind) {
+      // 画风包可以接管粒子的画法（它返回 false 的仍按下面的默认画法）；精致画风没有这一步
+      const custom = GFX.particle;
+      if (custom && custom(p, a)) continue;
+      switch (p.kind) {
         case 'smoke': { // 烟团：渐大渐淡
           const r = p.size * (2 - p.life), cv = puffSprite(p.color);
           ctx.globalAlpha = a * 0.5;
@@ -2020,7 +2033,7 @@
     }
 
     // 命数：缩小版玩家机图标
-    for (let i = 0; i < player.lives; i++) putSprite(playerSprite(), W - 16 - i * 22, 21, 0.42);
+    for (let i = 0; i < player.lives; i++) putSprite(playerSprite(), W - 16 - i * GFX.iconStep, 21, GFX.iconScale);
 
     // 静音指示
     if (!audioEnabled) {
@@ -2132,12 +2145,13 @@
     ctx.fillStyle = 'rgba(2, 3, 10, 0.55)';
     ctx.fillRect(0, 0, W, H);
     // 主角机放大展示在标题上方，喷焰持续抖动
-    const s = playerSprite();
+    const s = playerSprite(), jets = GFX.playerJets; // 喷口位置随画风走
     ctx.save();
     ctx.translate(W / 2, H / 2 - 182);
-    ctx.scale(2.1, 2.1);
-    flame(-2.6, 22, 12 + Math.sin(time * 0.11) * 1.6, 5.2, '#4aa3ff');
-    flame(2.6, 22, 12 + Math.sin(time * 0.09 + 2) * 1.6, 5.2, '#4aa3ff');
+    const k = GFX.crisp ? 2 : 2.1; // 像素类画风：放大倍数取整数才清晰
+    ctx.scale(k, k);
+    flame(jets[0][0], jets[0][1], 12 + Math.sin(time * 0.11) * 1.6, 5.2, '#4aa3ff');
+    flame(jets[1][0], jets[1][1], 12 + Math.sin(time * 0.09 + 2) * 1.6, 5.2, '#4aa3ff');
     ctx.drawImage(s.cv, -s.w / 2, -s.h / 2, s.w, s.h);
     ctx.restore();
     ctx.textAlign = 'center';

@@ -1,10 +1,11 @@
 /*
  * 飞机大战 —— 背景主题（backgrounds.js）
- * 六套主题的图层绘制与切换管理；机体造型等不在这里，见 gfx.js。
+ * 背景主题的图层绘制与切换管理（内建的是"精致"画风的六套主题）；机体造型等不在这里，见 gfx.js。
  *
  * 不持有游戏状态：只依赖 gfx.js 的绘图工具（全局 GFX），以及 game.js 启动时经 BG.init() 注入的
  * 画布上下文 / 逻辑尺寸 / 配置 / 飘字函数 floatText（切到新背景时提示玩家）。
- * 须按 gfx.js → backgrounds.js → game.js 的顺序加载；对外的全部接口是文件末尾的 window.BG。
+ * 其余画风（styles/ 下的画风包）经 BG.addStyle() 登记各自的主题表，与内建主题走同一套切换管理。
+ * 须按 gfx.js → backgrounds.js → styles/ 下的画风包 → game.js 的顺序加载；对外的全部接口是文件末尾的 window.BG。
  */
 (() => {
   'use strict';
@@ -504,42 +505,33 @@
   let warp = [];       // 切换瞬间冲屏而过的速度线
   let VIG = null;      // 暗角图层
 
-  // ---- 简约画风（最初版）的背景：一道夜空渐变 + 130 颗三层视差的星星，全程不换景 ----
-  // 画风由 game.js 按用户设置经 BG.setStyle() 注入。星星用固定种子的伪随机数摆放（不消耗 Math.random：
-  // 游戏逻辑的随机流不因画风而变），首次用到时生成；切回精致画风时当前主题惰性重建
-  let style = 'modern', STARS = null, SKY = null;
-  function setStyle(s) {
-    s = s === 'classic' ? 'classic' : 'modern';
-    if (s === style) return;
-    style = s;
+  // ---- 画风包的背景 ----
+  // 精致画风的六套主题（BACKGROUNDS）是内建的；其余画风（经 styles/*.js 登记）各带一套主题表，与内建主题同一套接口：
+  //   themes = [{ name, build(t), update(t, dt, time), draw(t, time, A) }]（t 是主题对象，构建结果挂在 t 上，释放时 t.layers 置空）
+  //   cycle = false：全程只有一片景——序号照常推进，但不换景、不飘「进入新空域」、不预生成
+  //   vignette = false：不压暗角（像素类画风不叠平滑渐变）
+  const PACK_BGS = {};
+  function addStyle(id, bg) {
+    if (PACK_BGS[id]) throw new Error('背景重复登记：' + id);
+    PACK_BGS[id] = bg;
+  }
+  // reseed：每次重新构建换一个随机种子（取一次 Math.random）——只有内建主题这么做，画风包的背景须自带固定种子的随机数，
+  // 不去动游戏逻辑的随机流
+  const bgDef = () => PACK_BGS[style] || { themes: BACKGROUNDS, cycle: true, vignette: true, reseed: true };
+  // 画风由 game.js 按用户设置经 BG.setStyle() 注入；未登记的 id 落回 'modern'。切换时释放全部主题图层，新画风下次绘制时重建
+  let style = 'modern';
+  function setStyle(id) {
+    id = PACK_BGS[id] ? id : 'modern';
+    if (id === style) return;
+    style = id;
     releaseBackground();
   }
-  function classicStars() {
-    if (STARS) return STARS;
-    let seed = 20260926; // 最初版最后一个提交（9213469）的日期当种子
-    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
-    STARS = Array.from({ length: 130 }, () => { // 速度（像素/帧）、大小、亮度同最初版
-      const layer = (rnd() * 3) | 0;
-      return { x: rnd() * W, y: rnd() * H, v: 0.3 + layer * 0.7, r: (1 + layer * 0.7) / 2, a: 0.25 + layer * 0.25, tw: rnd() < 0.18 ? 2 + rnd() * 4 : 0, ph: rnd() * Math.PI * 2 };
-    });
-    return STARS;
-  }
-  function drawClassicSky(time) {
-    if (!SKY) { SKY = ctx.createLinearGradient(0, 0, 0, H); SKY.addColorStop(0, '#0a0e27'); SKY.addColorStop(1, '#02030a'); }
-    ctx.fillStyle = SKY; ctx.fillRect(0, 0, W, H);
-    ctx.fillStyle = '#ffffff';
-    for (const s of classicStars()) { // 少数星星会闪（纯表现，按时间戳算，暂停安全）
-      ctx.globalAlpha = s.tw ? s.a * (0.55 + 0.45 * Math.sin(time * 0.001 * s.tw + s.ph)) : s.a;
-      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-  }
 
-  // 取主题并按需构建（惰性）；每次重新构建换随机种子 → 重访同一主题时地形 / 岛屿也是新的
+  // 取主题并按需构建（惰性）；内建主题每次重新构建换随机种子 → 重访同一主题时地形 / 岛屿也是新的
   function bgTheme(i) {
-    const t = BACKGROUNDS[i];
+    const t = bgDef().themes[i];
     if (!t.built) {
-      t.seed = (Math.random() * 1e6) | 0;
+      if (bgDef().reseed) t.seed = (Math.random() * 1e6) | 0;
       beginGroup();
       t.build(t);
       t.keys = endGroup();
@@ -553,21 +545,21 @@
     dropGroup(t.keys);
     t.layers = null; t.built = false;
   }
-  function nextBgIndex() { return (bgIndex + 1) % BACKGROUNDS.length; }
+  function nextBgIndex() { return (bgIndex + 1) % bgDef().themes.length; }
   // 趁 Boss 登场预生成下一套背景的图层，击败后切换零卡顿
-  function prebuildBackground() { if (style !== 'classic') bgTheme(nextBgIndex()); } // 简约画风不换景，不必预生成
+  function prebuildBackground() { if (bgDef().cycle) bgTheme(nextBgIndex()); } // 不换景的画风不必预生成
   // 击败 Boss 后推进到下一套背景：旧背景保留做交叉淡出，淡入完成后释放
   function switchBackground() {
-    if (style === 'classic') { bgIndex = nextBgIndex(); return; } // 简约画风只有一片星空：序号照常推进，但不换景、不飘字
+    const def = bgDef();
+    if (!def.cycle) { bgIndex = nextBgIndex(); return; } // 不换景的画风：序号照常推进，但不换景、不飘字
     bgPrev = bgTheme(bgIndex);
     bgIndex = nextBgIndex();
     bgTheme(bgIndex);
     bgFade = 0;
     warp = Array.from({ length: 22 }, () => ({ x: Math.random() * W, y: Math.random() * H, v: 14 + Math.random() * 16, l: 60 + Math.random() * 120, a: 0.25 + Math.random() * 0.5 }));
-    floatText(W / 2, H / 2 - 36, '进入新空域 · ' + BACKGROUNDS[bgIndex].name, '#9fd0ff');
+    floatText(W / 2, H / 2 - 36, '进入新空域 · ' + def.themes[bgIndex].name, '#9fd0ff');
   }
   function resetBackground() {
-    if (style === 'classic') { bgPrev = null; warp = []; bgIndex = 0; bgFade = 1; return; }
     if (bgPrev) dropTheme(bgPrev);
     if (bgIndex !== 0) dropTheme(BACKGROUNDS[bgIndex]); // 上一局停留的主题不再需要
     bgPrev = null; warp = [];
@@ -576,10 +568,6 @@
   }
 
   function updateBackground(dt, time) {
-    if (style === 'classic') { // 简约画风：只有星星在下落
-      for (const s of classicStars()) { s.y += s.v * dt; if (s.y > H) s.y -= H; }
-      return;
-    }
     bgScroll += dt;
     const cur = bgTheme(bgIndex);
     cur.update(cur, dt, time);
@@ -598,23 +586,37 @@
     ctx.globalAlpha = 1;
   }
   function drawBackground(time) {
-    if (style === 'classic') { drawClassicSky(time); return; }
+    const def = bgDef();
     const ease = bgFade * bgFade * (3 - 2 * bgFade); // 平滑淡入曲线
     if (bgPrev) drawTheme(bgPrev, time, 1);
     drawTheme(bgTheme(bgIndex), time, bgPrev ? ease : 1);
     if (bgPrev && ease < 0.65) { // 速度线：切换前半段掠过，营造跃迁感
       const k = Math.sin(Math.PI * ease / 0.65);
-      ctx.strokeStyle = '#cfe6ff'; ctx.lineCap = 'round'; ctx.lineWidth = 1.4;
-      for (const w of warp) { ctx.globalAlpha = w.a * k; ctx.beginPath(); ctx.moveTo(w.x, w.y); ctx.lineTo(w.x, w.y - w.l); ctx.stroke(); }
+      ctx.strokeStyle = '#cfe6ff';
+      if (GFX.grid) { // 像素类画风：一格宽的竖线，压在格线上
+        const g = GFX.grid;
+        ctx.lineWidth = g; ctx.lineCap = 'butt';
+        for (const w of warp) {
+          ctx.globalAlpha = w.a * k;
+          const x = Math.round(w.x / g) * g, y = Math.round(w.y / g) * g;
+          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, y - Math.round(w.l / g) * g); ctx.stroke();
+        }
+      } else {
+        ctx.lineCap = 'round'; ctx.lineWidth = 1.4;
+        for (const w of warp) { ctx.globalAlpha = w.a * k; ctx.beginPath(); ctx.moveTo(w.x, w.y); ctx.lineTo(w.x, w.y - w.l); ctx.stroke(); }
+      }
       ctx.globalAlpha = 1;
     }
-    // 暗角：四周压暗，视线聚焦画面中央，也让贴边机体的轮廓更清楚
-    if (!VIG) VIG = makeLayer(W, H, (c) => {
-      const g = c.createRadialGradient(W / 2, H * 0.46, H * 0.34, W / 2, H * 0.5, H * 0.8);
-      g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.4)');
-      c.fillStyle = g; c.fillRect(0, 0, W, H);
-    }, 1);
-    ctx.drawImage(VIG.cv, 0, 0, W, H);
+    // 暗角：四周压暗，视线聚焦画面中央，也让贴边机体的轮廓更清楚（不压暗角的画风跳过）
+    if (def.vignette !== false) {
+      if (!VIG) VIG = makeLayer(W, H, (c) => {
+        const g = c.createRadialGradient(W / 2, H * 0.46, H * 0.34, W / 2, H * 0.5, H * 0.8);
+        g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,0.4)');
+        c.fillStyle = g; c.fillRect(0, 0, W, H);
+      }, 1);
+      ctx.drawImage(VIG.cv, 0, 0, W, H);
+    }
+    ctx.imageSmoothingEnabled = true; // 像素类画风的主题会关掉平滑画低分辨率图层，这里统一复位
   }
 
   // ---- 接入 ----
@@ -622,9 +624,11 @@
   function init(deps) {
     ({ ctx, W, H, CONFIG, floatText } = deps);
   }
-  // 绘制缩放变化后调用：全部主题图层按旧精度缓存，一并释放；当前主题下次绘制时重建
+  const dropAll = (list) => { for (const t of list) dropTheme(t); };
+  // 绘制缩放变化（或切换画风）后调用：全部主题图层按旧精度缓存，一并释放；当前主题下次绘制时重建
   function releaseBackground() {
-    for (const t of BACKGROUNDS) dropTheme(t);
+    dropAll(BACKGROUNDS);
+    for (const id in PACK_BGS) dropAll(PACK_BGS[id].themes);
     bgPrev = null; warp = [];
     bgFade = 1;
     VIG = null;
@@ -633,6 +637,8 @@
   // ---- 对外接口（game.js 只经由这里取用）----
   // updateBackground / drawBackground 每帧调用；switchBackground 击败 Boss 后调用；
   // resetBackground 每局开始调用；prebuildBackground 在 Boss 登场时预生成下一套；releaseBackground 见上；
-  // setStyle 由 game.js 在画风设置变化时调用（'modern' / 'classic'）
-  window.BG = { init, updateBackground, drawBackground, switchBackground, resetBackground, prebuildBackground, releaseBackground, setStyle };
+  // setStyle 由 game.js 在画风设置变化时调用（画风 id）；addStyle 由 styles/ 下的画风包加载时登记自己的主题表；
+  // scroll = 背景已卷动的逻辑像素数（画风包的主题按它卷动，每帧 +1）
+  window.BG = { init, updateBackground, drawBackground, switchBackground, resetBackground, prebuildBackground, releaseBackground, setStyle, addStyle,
+    get scroll() { return bgScroll; } };
 })();

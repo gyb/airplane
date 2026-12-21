@@ -14,7 +14,7 @@
 
 [在线试玩](https://gyb.github.io/airplane/two-player/) · 本地打开 `two-player/index.html`
 
-在单人版基础上 fork 的双人合作变体（游戏逻辑是 `two-player/game.js` 独立副本；机体、背景等绘图直接共用单人版的 `gfx.js` / `backgrounds.js`，画面一致）：
+在单人版基础上 fork 的双人合作变体（游戏逻辑是 `two-player/game.js` 独立副本；机体、背景等绘图直接共用单人版的 `gfx.js` / `backgrounds.js` / `styles/`，画面一致）：
 
 - **P1 键盘**：方向键 / WASD 移动，`Space` / `X` 炸弹（蓝色机）
 - **P2 鼠标**：移动跟随，左键炸弹（银白机）
@@ -116,22 +116,25 @@ python3 -m http.server 8000
 
 ```
 airplane/
-├── index.html      # 页面骨架 + <canvas>（按序加载下面三个脚本）
+├── index.html      # 页面骨架 + <canvas>（按序加载下面几个脚本）
 ├── style.css       # 居中布局、响应式缩放、触摸手势处理
 ├── gfx.js          # 绘图工具 + 预渲染精灵 + 机体 / 弹幕 / 道具造型
 ├── backgrounds.js  # 6 套背景主题与切换管理
+├── styles/         # 画风包：每种画风一个文件（「精致」是内建的，不在这里）
+│   └── classic.js  # 简约——最初版的画法
 ├── game.js         # 游戏逻辑、实体、HUD
-└── two-player/     # 双人版（逻辑为独立副本；绘图共用上级目录的 gfx.js / backgrounds.js）
+└── two-player/     # 双人版（逻辑为独立副本；绘图共用上级目录的 gfx.js / backgrounds.js / styles）
     ├── index.html
     └── game.js
 ```
 
-绘图部分是两个独立文件，不涉及游戏状态，只靠 `game.js`（双人版是 `two-player/game.js`）启动时注入画布和配置，单人版与双人版共用：
+绘图部分是两个独立文件加一个画风包目录（`styles/`），不涉及游戏状态，只靠 `game.js`（双人版是 `two-player/game.js`）启动时注入画布和配置，单人版与双人版共用：
 
 | 文件 | 职责 |
 |------|------|
 | `gfx.js` | 绘图工具与预渲染素材（机体精灵 / Boss 造型 / 柔光 / 喷焰） |
 | `backgrounds.js` | 6 套背景主题（图层预渲染、循环卷动、交叉淡入切换） |
+| `styles/*.js` | 画风包：每种画风一个文件，登记各自的机体造型、特效画法与背景主题表 |
 
 `game.js` 内部分区清晰，便于阅读和扩展：
 

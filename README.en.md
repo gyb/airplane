@@ -14,7 +14,7 @@ A vertical-scrolling shoot-'em-up built from scratch with **HTML5 Canvas + vanil
 
 [Play online](https://gyb.github.io/airplane/two-player/) · open `two-player/index.html` locally
 
-A two-player co-op fork of the single-player game (the game logic in `two-player/game.js` is an independent copy; ship art, backgrounds and the other drawing code are shared with the single-player version through `gfx.js` / `backgrounds.js`, so both versions look the same):
+A two-player co-op fork of the single-player game (the game logic in `two-player/game.js` is an independent copy; ship art, backgrounds and the other drawing code are shared with the single-player version through `gfx.js` / `backgrounds.js` / `styles/`, so both versions look the same):
 
 - **P1 keyboard**: arrows / WASD to move, `Space` / `X` to bomb (blue ship)
 - **P2 mouse**: pointer-follow movement, left-click to bomb (silver ship)
@@ -116,22 +116,25 @@ Design note: **movement and bombing are decoupled** — on mouse ("move = positi
 
 ```
 airplane/
-├── index.html      # page skeleton + <canvas> (loads the three scripts below in order)
+├── index.html      # page skeleton + <canvas> (loads the scripts below in order)
 ├── style.css       # centered layout, responsive scaling, touch handling
 ├── gfx.js          # drawing helpers + pre-rendered sprites + ship / bullet / pickup art
 ├── backgrounds.js  # the 6 background themes and switching
+├── styles/         # art-style packs, one file per style ("Detailed" is built in and not here)
+│   └── classic.js  # "Simple" — the game's original look
 ├── game.js         # game logic, entities, HUD
-└── two-player/     # two-player mode (independent logic; drawing shared from ../gfx.js and ../backgrounds.js)
+└── two-player/     # two-player mode (independent logic; drawing shared from ../gfx.js, ../backgrounds.js and ../styles)
     ├── index.html
     └── game.js
 ```
 
-The drawing code lives in two standalone files. They hold no game state and only receive the canvas and config at startup from `game.js` (`two-player/game.js` for two-player mode), so both versions share them:
+The drawing code lives in two standalone files plus a directory of art-style packs (`styles/`). They hold no game state and only receive the canvas and config at startup from `game.js` (`two-player/game.js` for two-player mode), so both versions share them:
 
 | File | Responsibility |
 |------|----------------|
 | `gfx.js` | drawing helpers and pre-rendered assets (ship sprites / boss art / glows / flames) |
 | `backgrounds.js` | the 6 background themes (pre-rendered layers, looping scroll, cross-fade switching) |
+| `styles/*.js` | art-style packs, one file per style: each registers its own ship art, effect drawing and background themes |
 
 `game.js` is organized into clear sections for readability and extension:
 
