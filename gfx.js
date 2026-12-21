@@ -3,6 +3,7 @@
  * 纯 Canvas 路径绘制、无外部资源。两部分内容：
  *   绘图工具   绘制缩放（DPR）、颜色 / 路径工具、柔光、喷焰、预渲染精灵（spr / blit）与精灵分组、离屏图层
  *   造型       玩家机（playerSprite(skin) 可换涂装）/ 僚机 / 弹幕 / 道具的预渲染精灵，敌机造型表 ENEMY_ART、Boss 造型表 BOSS_ART
+ *              每种造型都有两套画风：'modern' 精致（默认）与 'classic' 简约（2026-09 之前最初版的画法），由 GFX.setStyle() 切换
  *
  * 不持有游戏状态：只依赖 game.js 启动时经 GFX.init() 注入的画布 / 逻辑尺寸 / 配置 / 类型表
  * （敌机与道具的尺寸、配色在类型表里）。须先于 backgrounds.js、game.js 加载；
@@ -16,6 +17,13 @@
 
   // 由 game.js 启动时经 GFX.init() 注入
   let canvas, ctx, W, H, CONFIG, ENEMY_TYPES, POWERUP_TYPES;
+
+  // ---- 画风：'modern' 精致（默认）/ 'classic' 简约（2026-09 之前最初版的画法：纯色多边形 + 圆点）----
+  // 由 game.js 按用户设置经 GFX.setStyle() 注入，随时可切（菜单 / 暂停时按 V）。两种画风的精灵各按自己的键
+  // （简约画风带 "c." 前缀）缓存，切换即时生效、切回来也不用重建；造型表经 getter 现取（见文件末尾）
+  let style = 'modern';
+  const isClassic = () => style === 'classic';
+  function setStyle(s) { style = s === 'classic' ? 'classic' : 'modern'; }
 
   // 画面按"实际显示精度"放大绘制：绘制缩放 DPR = 设备像素比 × 画布的 CSS 放大倍率（下限 1、封顶
   // gfx.maxPixelRatio），即每个逻辑像素占多少设备像素——高分屏、或窗口比 480×720 大而被 CSS 拉伸时都不发虚。
@@ -142,7 +150,7 @@
 
   // 引擎喷焰：外焰/内焰/白芯三层水滴形 + 柔光。dir=1 向下喷（玩家机尾在下），-1 向上喷（敌机机头朝下）
   function flame(x, y, len, wid, hex, dir = 1, alpha = 1) {
-    drawGlow(hex, x, y + dir * 2, wid * 1.5, 0.55 * alpha);
+    if (!isClassic()) drawGlow(hex, x, y + dir * 2, wid * 1.5, 0.55 * alpha); // 柔光在世界坐标里画，不随下面的翻转
     ctx.save();
     ctx.translate(x, y); ctx.scale(1, dir); ctx.globalAlpha *= alpha;
     const tear = (w, l, col) => {
@@ -151,9 +159,14 @@
       ctx.quadraticCurveTo(w * 0.45, l * 0.6, w / 2, 0);
       ctx.closePath(); ctx.fillStyle = col; ctx.fill();
     };
-    tear(wid, len, tint(hex, -0.1, 0.8));
-    tear(wid * 0.58, len * 0.62, tint(hex, 0.55, 0.9));
-    tear(wid * 0.28, len * 0.34, '#ffffff');
+    if (isClassic()) { // 简约画风：外橙内米白的两色小水滴（最初版的尾焰就是两个暖色小点）
+      tear(wid * 0.85, len, '#ffb347');
+      tear(wid * 0.4, len * 0.55, '#fff3c4');
+    } else {
+      tear(wid, len, tint(hex, -0.1, 0.8));
+      tear(wid * 0.58, len * 0.62, tint(hex, 0.55, 0.9));
+      tear(wid * 0.28, len * 0.34, '#ffffff');
+    }
     ctx.restore();
   }
 
@@ -195,6 +208,7 @@
 
   // ---- 玩家机：喷气战机（机头朝上）。w/h 取自 CONFIG.player；skin 缺省为蓝白涂装 ----
   function playerSprite(skin = playerSkin) {
+    if (isClassic()) return spr('c.player:' + skin.key, CONFIG.player.width, CONFIG.player.height, 10, (c) => classicPlayer(c, skin));
     const B = skin.body; // 机身主色
     return spr('player:' + skin.key, CONFIG.player.width, CONFIG.player.height, 10, (c) => {
       const wing = (p) => plate(c, mirror(p), skin.wing, 1.2);
@@ -232,6 +246,7 @@
 
   // ---- 僚机：短翼 + 发光球核的小型浮游炮 ----
   function optionSprite() {
+    if (isClassic()) return spr('c.option', 14, 14, 4, classicOption);
     return spr('option', 14, 14, 4, (c) => {
       plate(c, [-4, -1, -9, 2, -9, 4.5, -4, 4], '#2b6cb0', 1);
       plate(c, [4, -1, 9, 2, 9, 4.5, 4, 4], '#2b6cb0', 1);
@@ -244,6 +259,11 @@
 
   // ---- 能量弹：白芯 + 本体 + 柔光（玩家弹金黄、僚机弹青色），按尺寸/颜色缓存 ----
   function boltSprite(w, h, hex) {
+    if (isClassic()) return spr('c.bolt' + w + 'x' + h + hex, w, h, 10, (c) => { // 简约画风：纯色圆角条 + 一道白芯
+      if (c.roundRect) c.roundRect(-w / 2, -h / 2, w, h, w / 2); else c.rect(-w / 2, -h / 2, w, h);
+      c.fillStyle = hex; c.fill();
+      c.fillStyle = 'rgba(255,255,255,0.75)'; c.fillRect(-w * 0.16, -h / 2 + 1, w * 0.32, h * 0.6);
+    });
     return spr('bolt' + w + 'x' + h + hex, w, h, 10, (c) => {
       const g = c.createLinearGradient(0, -h / 2, 0, h / 2);
       g.addColorStop(0, '#fffbe6'); g.addColorStop(0.45, hex); g.addColorStop(1, tint(hex, -0.25, 0.75));
@@ -256,6 +276,14 @@
 
   // ---- 敌弹：白边 + 洋红渐变弹体 + 高光 + 柔光晕。白边保证它在任何背景上都看得清 ----
   function ebSprite() {
+    if (isClassic()) return spr('c.ebullet', 16, 16, 6, (c) => { // 简约画风：最初版那颗粉弹——半透明底盘 + 实心弹心（外加一点白）
+      const halo = c.createRadialGradient(0, 0, 3, 0, 0, 11);
+      halo.addColorStop(0, 'rgba(255,91,110,0.5)'); halo.addColorStop(1, 'rgba(255,91,110,0)');
+      dot(c, 0, 0, 11, halo);
+      dot(c, 0, 0, 6, 'rgba(255,91,110,0.4)');
+      dot(c, 0, 0, 3.6, '#ff5b6e');
+      dot(c, -1, -1, 1.1, 'rgba(255,255,255,0.85)');
+    });
     return spr('ebullet', 16, 16, 6, (c) => {
       const halo = c.createRadialGradient(0, 0, 2, 0, 0, 10);
       halo.addColorStop(0, 'rgba(255,91,110,0.5)'); halo.addColorStop(1, 'rgba(255,91,110,0)');
@@ -271,6 +299,13 @@
   // ---- 道具：金属外环 + 玻璃质感彩盘 + 描边字母 ----
   function powerupSprite(type) {
     const d = POWERUP_TYPES[type];
+    if (isClassic()) return spr('c.powerup:' + type, 26, 26, 4, (c) => { // 简约画风：最初版的实心圆盘 + 字母
+      dot(c, 0, 0, 13, d.color);
+      c.beginPath(); c.arc(0, 0, 13, 0, Math.PI * 2); c.lineWidth = 1; c.strokeStyle = C_INK; c.stroke();
+      dot(c, 0, 0, 13 * 0.62, d.inner);
+      c.font = 'bold 16px sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      c.fillStyle = d.ink; c.fillText(d.label, 0, 1);
+    });
     return spr('powerup:' + type, 26, 26, 4, (c) => {
       const ring = c.createLinearGradient(-13, -13, 13, 13);
       ring.addColorStop(0, '#f4f7fb'); ring.addColorStop(0.5, '#9aa7b8'); ring.addColorStop(1, '#566275');
@@ -381,14 +416,20 @@
     } }
   };
   function enemySprite(type) {
-    const d = ENEMY_TYPES[type];
-    return spr('enemy:' + type, d.w, d.h, 14, (c) => ENEMY_ART[type].paint(c, d));
+    const d = ENEMY_TYPES[type], classic = isClassic();
+    return spr((classic ? 'c.enemy:' : 'enemy:') + type, d.w, d.h, 14, (c) => (classic ? CLASSIC_ENEMY_ART : ENEMY_ART)[type].paint(c, d));
   }
   // ---- Boss 造型：静态机身预渲染成精灵，喷焰/核心/炮塔光/舷灯等动态部件逐帧叠加 ----
   // 核心弱点：随阶段 琥珀→橙→红，脉冲呼吸 + 柔光 + 白热中心
   function bossCore(x, y, r, phase, t) {
     const pulse = 1 + Math.sin(t * 0.12) * 0.15;
     const core = phase === 3 ? '#ff3b3b' : phase === 2 ? '#ff7a3b' : '#ffb13b';
+    if (isClassic()) { // 简约画风：最初版的实心圆 + 白心，柔光收小
+      drawGlow(core, x, y, r * 2.2 * pulse, 0.6);
+      dot(ctx, x, y, r * pulse, core);
+      dot(ctx, x, y, r * pulse * 0.38, '#fff7e6');
+      return;
+    }
     drawGlow(core, x, y, r * 2.6 * pulse, 0.85);
     const g = ctx.createRadialGradient(x, y, r * 0.1, x, y, r * pulse);
     g.addColorStop(0, '#fff7e6'); g.addColorStop(0.45, core); g.addColorStop(1, tint(core, -0.35));
@@ -638,6 +679,140 @@
     } }
   };
 
+  // ---- 简约画风的造型（style = 'classic'）：2026-09 之前最初版的画法（提交 9213469）逐个复刻——
+  //      顶点、比例、配色照旧，只加一圈细描边（C_INK）和少量明暗。敌机没有喷焰（最初版就没有），故 jets 为空 ----
+  const C_INK = 'rgba(8,14,40,0.6)';
+  function cShape(c, p, fill) { // 纯色多边形 + 细描边
+    poly(c, p); c.fillStyle = fill; c.fill();
+    c.lineJoin = 'round'; c.lineWidth = 1; c.strokeStyle = C_INK; c.stroke();
+  }
+  // 玩家机：机翼 + 机身三角 + 尾翼 + 圆点座舱；机翼 / 机身 / 座舱取涂装的对应颜色（双人版 P2 即银白机）
+  function classicPlayer(c, skin) {
+    const w = CONFIG.player.width, h = CONFIG.player.height;
+    cShape(c, [-w * 0.5, h * 0.18, 0, -h * 0.05, w * 0.5, h * 0.18, w * 0.22, h * 0.3, -w * 0.22, h * 0.3], skin.wing);           // 机翼
+    line(c, -w * 0.47, h * 0.17, 0, -h * 0.04, 'rgba(255,255,255,0.32)', 1.2);                                                    // 前缘亮线
+    line(c, 0, -h * 0.04, w * 0.47, h * 0.17, 'rgba(255,255,255,0.32)', 1.2);
+    cShape(c, [-w * 0.18, h * 0.42, 0, h * 0.26, w * 0.18, h * 0.42, w * 0.08, h * 0.5, -w * 0.08, h * 0.5], skin.wing);           // 尾翼
+    poly(c, [0, -h * 0.5, w * 0.14, h * 0.3, -w * 0.14, h * 0.3]);                                                                // 机身：上浅下深
+    const g = c.createLinearGradient(0, -h * 0.5, 0, h * 0.3);
+    g.addColorStop(0, tint(skin.body, 0.28)); g.addColorStop(1, tint(skin.body, -0.08));
+    c.fillStyle = g; c.fill(); c.lineJoin = 'round'; c.lineWidth = 1; c.strokeStyle = C_INK; c.stroke();
+    dot(c, 0, -h * 0.08, w * 0.09, skin.glass[0]);                                                                                // 座舱
+    dot(c, -w * 0.07, h * 0.33, 2.2, '#ffcf6b'); dot(c, w * 0.07, h * 0.33, 2.2, '#ffcf6b');                                      // 引擎喷口
+  }
+  function classicOption(c) { // 僚机：蓝圆 + 浅色圆心
+    dot(c, 0, 0, 7, '#4aa3ff');
+    c.beginPath(); c.arc(0, 0, 7, 0, Math.PI * 2); c.lineWidth = 1; c.strokeStyle = C_INK; c.stroke();
+    dot(c, 0, 0, 3.15, '#d6ecff');
+  }
+  // 敌机：后掠翼（color2）+ 机身三角（color）+ 圆点座舱，尺寸与配色取自 ENEMY_TYPES（悬浮炮的座舱即红色核心）
+  function classicEnemy(c, d) {
+    const w = d.w, h = d.h;
+    cShape(c, [-w * 0.5, -h * 0.18, 0, h * 0.05, w * 0.5, -h * 0.18, w * 0.22, -h * 0.3, -w * 0.22, -h * 0.3], d.color2);
+    cShape(c, [0, h * 0.5, w * 0.14, -h * 0.3, -w * 0.14, -h * 0.3], d.color);
+    poly(c, [0, h * 0.5, w * 0.14, -h * 0.3, 0, -h * 0.3]); c.fillStyle = 'rgba(0,0,0,0.14)'; c.fill(); // 右半边压暗一点
+    dot(c, 0, h * 0.1, w * 0.09, d.cockpit);
+    dot(c, -w * 0.07, -h * 0.3, 1.6, '#ffcf6b'); dot(c, w * 0.07, -h * 0.3, 1.6, '#ffcf6b');
+  }
+  const classicEnemyEntry = { jets: [], paint: classicEnemy };
+  const CLASSIC_ENEMY_ART = { scout: classicEnemyEntry, fighter: classicEnemyEntry, heavy: classicEnemyEntry, diver: classicEnemyEntry, turret: classicEnemyEntry };
+
+  // Boss：与精致画风的造型表同一套接口（boom 爆炸色 / hurt 战损冒烟点 / draw(b, time)），画法照最初版——
+  // 旗舰 = 两侧翼 + 六边形主体 + 两根前部炮管；环堡 = 外环装甲带 + 8 个公转炮舱 + 内环；掠袭者 = 宽三角掠翼 + 机身脊线
+  const CLASSIC_BOSS_ART = {
+    flagship: { boom: '#6b2a3a', hurt: [[-44, -10], [42, -30], [-14, 22], [58, -36]], draw(b, time) {
+      const w = b.w, h = b.h;
+      const s = spr('c.flagship', w, h, 14, (c) => {
+        for (const sgn of [1, -1]) cShape(c, [sgn * w * 0.5, -h * 0.05, sgn * w * 0.32, h * 0.28, sgn * w * 0.2, h * 0.18], '#4a1d28');   // 侧翼
+        poly(c, [0, -h * 0.5, w * 0.42, -h * 0.18, w * 0.36, h * 0.34, 0, h * 0.5, -w * 0.36, h * 0.34, -w * 0.42, -h * 0.18]);         // 主体（六边形）
+        const g = c.createLinearGradient(0, -h * 0.5, 0, h * 0.5);
+        g.addColorStop(0, '#7a3042'); g.addColorStop(1, '#5a222f');
+        c.fillStyle = g; c.fill(); c.lineJoin = 'round'; c.lineWidth = 1; c.strokeStyle = C_INK; c.stroke();
+        c.strokeStyle = 'rgba(0,0,0,0.22)'; c.lineWidth = 1;                                                                          // 舱面分割线
+        c.beginPath(); c.moveTo(-w * 0.39, h * 0.08); c.lineTo(w * 0.39, h * 0.08);
+        c.moveTo(-w * 0.2, -h * 0.36); c.lineTo(-w * 0.2, h * 0.42); c.moveTo(w * 0.2, -h * 0.36); c.lineTo(w * 0.2, h * 0.42); c.stroke();
+        for (const sgn of [1, -1]) {                                                                                                  // 前部炮管
+          const gx = sgn * w * 0.24 - (sgn > 0 ? 9 : 0);
+          c.fillStyle = '#3a3a44'; c.fillRect(gx, h * 0.18, 9, 20);
+          c.strokeStyle = C_INK; c.lineWidth = 1; c.strokeRect(gx, h * 0.18, 9, 20);
+        }
+      });
+      ctx.save(); ctx.translate(b.x, b.y);
+      blit(s, 0, 0);
+      bossCore(0, 0, 13, b.phase, b.t);
+      // 炮口闪光：nextFire 在开火瞬间被置为 time+interval，可反推上次开火时刻，其后 140ms 内衰减
+      const since = time - (b.nextFire - b.def.phases[b.phase - 1].interval);
+      if (b.entered && since >= 0 && since < 140) {
+        const a = 1 - since / 140;
+        for (const sgn of [1, -1]) dot(ctx, sgn * (w * 0.24 - 4.5), h * 0.18 + 21, 3 + 4 * a, a > 0.5 ? '#ffffff' : '#ffe9a0');
+      }
+      dot(ctx, Math.floor(time / 300) % 2 === 0 ? -w * 0.47 : w * 0.47, -h * 0.05, 2.4, '#ff5b6e'); // 翼尖交替闪的警示灯
+      if (b.phase >= 2) { // 战损起火
+        for (const [fx, fy] of this.hurt) drawGlow('#ff6a2a', fx, fy, 8 + Math.sin(time * 0.2 + fx) * 3 + (b.phase === 3 ? 5 : 0), 0.5);
+      }
+      if (b.flash > 0) blit(s, 0, 0, 0, b.flash * 0.32, whiteOf(s)); // 受击白闪
+      ctx.restore();
+    } },
+    ring: { boom: '#4a5570', hurt: [[30, -22], [-34, 16], [-8, -40]], draw(b, time) {
+      ctx.save(); ctx.translate(b.x, b.y);
+      const R = b.w * 0.42, spin = b.t * 0.02;
+      const band = (col, lw) => { ctx.strokeStyle = col; ctx.lineWidth = lw; ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.stroke(); };
+      const pods = (col) => { // 8 个随 t 公转的炮舱
+        ctx.fillStyle = col;
+        for (let i = 0; i < 8; i++) {
+          const a = spin + Math.PI * 2 * i / 8;
+          ctx.save(); ctx.translate(Math.cos(a) * R, Math.sin(a) * R); ctx.rotate(a);
+          ctx.fillRect(-7, -5, 14, 10);
+          if (col !== '#ffffff') { ctx.lineWidth = 1; ctx.strokeStyle = C_INK; ctx.strokeRect(-7, -5, 14, 10); }
+          ctx.restore();
+        }
+      };
+      band(C_INK, 13); band('#4a5570', 10); // 外环装甲带（描边垫在内外各 1.5）
+      // 炮位红光：临近开火 0.4s 内充能变亮（可视预警；位置随外环旋转）
+      const charge = b.entered ? clamp(1 - (b.nextFire - time) / 400, 0, 1) : 0;
+      for (let i = 0; i < 8; i++) {
+        const a = spin + Math.PI * 2 * i / 8;
+        drawGlow('#ff5a4a', Math.cos(a) * R, Math.sin(a) * R, 6 + charge * 10, 0.3 + charge * 0.6);
+      }
+      pods('#8a97b8');
+      dot(ctx, 0, 0, b.w * 0.26 + 1.5, C_INK); dot(ctx, 0, 0, b.w * 0.26, '#3a4258'); // 内环
+      bossCore(0, 0, 16, b.phase, b.t);
+      if (b.flash > 0) { // 受击白闪：整圈刷白
+        ctx.globalAlpha = b.flash * 0.32;
+        band('#ffffff', 10); pods('#ffffff'); dot(ctx, 0, 0, b.w * 0.26, '#ffffff');
+        ctx.globalAlpha = 1;
+      }
+      ctx.restore();
+    } },
+    ramer: { boom: '#4a1d5a', hurt: [[-40, -22], [38, -24]], draw(b, time) {
+      const w = b.w, h = b.h;
+      const s = spr('c.ramer', w, h, 18, (c) => {
+        cShape(c, [0, h * 0.5, w * 0.5, -h * 0.2, w * 0.18, -h * 0.38, -w * 0.18, -h * 0.38, -w * 0.5, -h * 0.2], '#4a1d5a'); // 宽三角掠翼
+        cShape(c, [0, h * 0.5, w * 0.13, -h * 0.32, -w * 0.13, -h * 0.32], '#a355d8');                                              // 机身脊线
+        dot(c, 0, h * 0.1, w * 0.05, '#ffd0ff');                                                                                   // 座舱感光点
+      });
+      // 冲刺残影：沿最近的轨迹位置画半透明白影（纯位置记录，表现速度感）
+      for (let i = 0; i < b.trail.length; i++) blit(s, b.trail[i].x, b.trail[i].y, 0, 0.2 * (i + 1) / b.trail.length, whiteOf(s));
+      ctx.save(); ctx.translate(b.x, b.y);
+      const dashing = b.state === 'dash', charging = b.state === 'charge';
+      const len = (dashing ? 16 : 9) * (1 + Math.sin(time * 0.14) * 0.12); // 双引擎喷焰（冲刺时拉长）
+      for (const x of [-w * 0.12, w * 0.12 - 6]) {
+        ctx.fillStyle = '#ff8a5c'; ctx.fillRect(x, -h * 0.38 - len, 6, len);
+        ctx.fillStyle = '#ffd9a0'; ctx.fillRect(x + 1.6, -h * 0.38 - len * 0.6, 2.8, len * 0.6);
+      }
+      blit(s, 0, 0);
+      drawGlow('#ff5cf0', 0, 16, 11, 0.8); // 感应器眼
+      dot(ctx, 0, 16, 2.2, '#ffffff');
+      bossCore(0, 0, 13, b.phase, b.t);
+      drawGlow('#e06bff', Math.floor(time / 260) % 2 === 0 ? -73 : 73, -21, 8, 0.9); // 翼尖灯交替闪
+      if (b.phase >= 2) { // 战损起火
+        for (const [fx, fy] of this.hurt) drawGlow('#ff6a2a', fx, fy, 7 + Math.sin(time * 0.2 + fx) * 3 + (b.phase === 3 ? 4 : 0), 0.5);
+      }
+      if (b.flash > 0) blit(s, 0, 0, 0, b.flash * (charging ? 0.85 : 0.32), whiteOf(s)); // 蓄力预警强闪 / 受击白闪
+      ctx.restore();
+    } }
+  };
+
   // ---- 接入与缓存管理 ----
   // 由 game.js 启动时调用一次：注入画布 / 逻辑尺寸 / 配置 / 类型表，并按当前显示精度设置画布
   function init(deps) {
@@ -660,6 +835,12 @@
   window.GFX = {
     init, rescale, invalidate,
     get dpr() { return DPR; }, // 当前绘制缩放（窗口变化后可能改变，故经 getter 读取）
+    // 画风：'modern' 精致 / 'classic' 简约。setStyle 随时可切，两种画风的精灵各按自己的键缓存
+    setStyle,
+    get classic() { return style === 'classic'; },
+    // 造型表随画风走：调用方每次经 GFX.ENEMY_ART / GFX.BOSS_ART 现取，不要解构后长期持有
+    get ENEMY_ART() { return isClassic() ? CLASSIC_ENEMY_ART : ENEMY_ART; },
+    get BOSS_ART() { return isClassic() ? CLASSIC_BOSS_ART : BOSS_ART; },
     // 精灵分组
     beginGroup, endGroup, dropGroup,
     // 绘图工具
@@ -667,6 +848,6 @@
     makeLayer, scrollLayer, putSprite,
     // 造型（playerSkin = 缺省涂装，playerSprite(skin) 换涂装）
     playerSkin, playerSprite, optionSprite, boltSprite, ebSprite, powerupSprite, enemySprite,
-    ENEMY_ART, BOSS_ART, bossCore
+    bossCore
   };
 })();

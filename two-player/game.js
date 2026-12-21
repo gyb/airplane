@@ -309,8 +309,8 @@
   const {
     // 绘图工具
     dot, drawGlow, blit, whiteOf, flame, puffSprite, makeLayer, putSprite,
-    // 造型：机体精灵，以及造型表（逻辑层会读 ENEMY_ART 的喷口位置、BOSS_ART 的战损点与爆炸色）
-    playerSprite, optionSprite, boltSprite, ebSprite, powerupSprite, enemySprite, ENEMY_ART, BOSS_ART
+    // 造型：机体精灵。造型表随画风变（ENEMY_ART 喷口位置、BOSS_ART 战损点与爆炸色），逻辑层每次经 GFX.ENEMY_ART / GFX.BOSS_ART 现取
+    playerSprite, optionSprite, boltSprite, ebSprite, powerupSprite, enemySprite
   } = GFX;
   const { switchBackground, resetBackground, updateBackground, drawBackground, prebuildBackground, releaseBackground } = BG;
 
@@ -574,6 +574,7 @@
   window.addEventListener('keydown', (e) => {
     const k = e.key.toLowerCase();
     if (k === 'm') { toggleMute(); return; }
+    if (k === 'v') { toggleStyle(); return; } // 切换画面：精致 / 简约
     if (k === 'p' || k === 'escape') { togglePause(); e.preventDefault(); return; }
     if ((k === ' ' || k === 'x') && state === 'PLAYING') { useBomb(0); e.preventDefault(); return; } // P1 炸弹
     input.keys[k] = true;
@@ -595,6 +596,7 @@
   canvas.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return; // 仅响应左键
     if (state !== 'PLAYING') {
+      if (styleButtonHit(e.clientX, e.clientY)) return; // 点在画风切换按钮上：只切换，不开局
       const p = toCanvasPos(e.clientX, e.clientY);
       input.pointerX = p.x; input.pointerY = p.y;
       input.lastPointer = e.timeStamp;
@@ -663,6 +665,37 @@
   }
 
   // 加分并同步刷新最高分 / 新纪录标记
+  // 画风设置（localStorage 持久化，单人版与双人版共用同一个键）：'modern' 精致（默认）/ 'classic' 简约（2026-09 之前最初版的画法）。
+  // 造型与背景都在 gfx.js / backgrounds.js 里按画风分支；这里只负责记住设置、提供切换入口（菜单 / 暂停时的按钮 + V 键）
+  const STYLE_KEY = 'airplane_style';
+  let gfxStyle = 'modern';
+  function applyStyle(name) {
+    gfxStyle = name === 'classic' ? 'classic' : 'modern';
+    GFX.setStyle(gfxStyle);
+    BG.setStyle(gfxStyle);
+  }
+  function toggleStyle() {
+    applyStyle(gfxStyle === 'classic' ? 'modern' : 'classic');
+    try { localStorage.setItem(STYLE_KEY, gfxStyle); } catch (e) {} // localStorage 不可用时只在本局内生效
+  }
+  // 画风切换按钮：整条可点（菜单 / 暂停时显示），V 键等效；点它只切换、不开局
+  const STYLE_BTN = { x: W / 2 - 140, y: H / 2 + 126, w: 280, h: 34 };
+  function styleButtonHit(clientX, clientY) {
+    const p = toCanvasPos(clientX, clientY);
+    if (p.x < STYLE_BTN.x || p.x > STYLE_BTN.x + STYLE_BTN.w || p.y < STYLE_BTN.y || p.y > STYLE_BTN.y + STYLE_BTN.h) return false;
+    toggleStyle();
+    return true;
+  }
+  function drawStyleButton() {
+    ctx.fillStyle = 'rgba(8,14,40,0.7)';
+    ctx.fillRect(STYLE_BTN.x, STYLE_BTN.y, STYLE_BTN.w, STYLE_BTN.h);
+    ctx.strokeStyle = 'rgba(120,160,230,0.5)'; ctx.lineWidth = 1.2;
+    ctx.strokeRect(STYLE_BTN.x, STYLE_BTN.y, STYLE_BTN.w, STYLE_BTN.h);
+    ctx.font = '15px sans-serif';
+    outlinedText('画面：' + (gfxStyle === 'classic' ? '简约' : '精致') + '　·　按 V 或点这里切换', W / 2, STYLE_BTN.y + STYLE_BTN.h / 2 + 1, '#cfe2ff', 3);
+  }
+  applyStyle((() => { try { return localStorage.getItem(STYLE_KEY) || 'modern'; } catch (e) { return 'modern'; } })()); // 开局前先套用上次的选择
+
   function addScore(n) {
     score += n;
     if (score > highScore) { highScore = score; newRecord = true; }
@@ -784,7 +817,7 @@
   function defeatBoss() {
     if (!boss) return;
     SFX.bossExplode();
-    bossBoom(boss.x, boss.y, boss.w, boss.h, BOSS_ART[boss.type].boom); // 机体解体：冲击波 + 碎片 + 烟
+    bossBoom(boss.x, boss.y, boss.w, boss.h, GFX.BOSS_ART[boss.type].boom); // 机体解体：冲击波 + 碎片 + 烟
     explode(boss.x, boss.y, '#ff8a5c', 42);
     explode(boss.x - 32, boss.y, '#ffd24a', 22);
     explode(boss.x + 32, boss.y, '#ffd24a', 22);
@@ -1208,7 +1241,7 @@
       // 喷焰（画在机身下层；自爆机锁定后喷焰拉长）
       const flick = Math.sin(time * 0.13 + this.phase) * 1.2;
       const len = (this.def.dive && this.locked ? 13 : 7) + flick;
-      for (const [jx, jy, jw] of ENEMY_ART[this.type].jets) flame(jx, jy, len, jw, this.def.color, -1);
+      for (const [jx, jy, jw] of GFX.ENEMY_ART[this.type].jets) flame(jx, jy, len, jw, this.def.color, -1);
       if (hot) {
         blit(s, 0, 0, 0, 0.95, whiteOf(s));
       } else {
@@ -1355,7 +1388,7 @@
 
       // 战损冒烟：阶段 2 起从受损部位冒烟（纯视觉）
       if (this.phase >= 2 && Math.random() < 0.08 + this.phase * 0.06) {
-        const h = BOSS_ART[this.type].hurt, p = h[(Math.random() * h.length) | 0];
+        const h = GFX.BOSS_ART[this.type].hurt, p = h[(Math.random() * h.length) | 0];
         particles.push({ kind: 'smoke', x: this.x + p[0] + rand(-3, 3), y: this.y + p[1], vx: rand(-0.2, 0.2), vy: rand(-0.8, -0.3),
           life: 1, decay: rand(0.012, 0.02), size: rand(5, 9), color: '#6a6572' });
       }
@@ -1468,7 +1501,7 @@
     }
 
     draw(time) {
-      BOSS_ART[this.type].draw(this, time);
+      GFX.BOSS_ART[this.type].draw(this, time);
     }
   }
 
@@ -1549,7 +1582,9 @@
   function drawParticles() {
     for (const p of particles) {
       const a = Math.max(0, p.life);
-      switch (p.kind) {
+      // 简约画风：烟团 / 火花 / 碎片一律画成最初版那种圆点（冲击波与闪光本来就是简单图形，照旧）
+      const kind = GFX.classic && p.kind !== 'ring' && p.kind !== 'flash' ? '' : p.kind;
+      switch (kind) {
         case 'smoke': { // 烟团：渐大渐淡
           const r = p.size * (2 - p.life), cv = puffSprite(p.color);
           ctx.globalAlpha = a * 0.5;
@@ -2112,6 +2147,7 @@
     if (highScore > 0) outlinedText('最高分 ' + highScore, W / 2, H / 2 + 68, '#ffe066', 3);
     ctx.font = '17px sans-serif';
     outlinedText('点击屏幕 / 按任意键开始 · M 静音 · P/Esc 暂停', W / 2, H / 2 + 100, '#cfe2ff', 3);
+    drawStyleButton();
   }
 
   function drawGameOver() {
@@ -2166,6 +2202,7 @@
     ctx.fillStyle = '#cfe2ff';
     ctx.font = '17px sans-serif';
     ctx.fillText('按 P / Esc 继续', W / 2, H / 2 + 24);
+    drawStyleButton();
   }
 
   // ================= LOOP =================

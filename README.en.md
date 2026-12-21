@@ -23,7 +23,7 @@ A two-player co-op fork of the single-player game (the game logic in `two-player
 - **Score / combo / graze charge are shared** (the combo breaks when either player is hit); the results screen breaks out each player's kills and grazes
 - **3 lives each**: when one ship goes down the other continues; the run ends when both are out
 - Spawn density is compensated for doubled firepower (`CONFIG.duo.spawnMul`); the high score board is separate from single-player
-- Touch is not supported in two-player mode; future single-player updates must be ported to this copy manually (the upgraded visuals and multiple backgrounds below have **not** been ported yet — two-player still uses the old look)
+- Touch is not supported in two-player mode; future single-player **logic** changes must be ported to this copy manually (ship art, backgrounds and the other drawing are shared by both versions from the same files)
 
 ---
 
@@ -32,6 +32,7 @@ A two-player co-op fork of the single-player game (the game logic in `two-player
 - **Pure canvas drawing**: every visual is drawn with Canvas paths and pre-rendered as sprites — zero image assets; rendered at the actual on-screen resolution so it stays crisp on high-DPI screens and enlarged windows
 - **Detailed ships**: the player ship, 5 enemy types and 3 bosses are fully redrawn — layered armor, canopy highlights, engine flames, nav lights; bosses add live parts (the flagship's chasing strip lights and muzzle flashes, the ring fortress's counter-rotating armor rings and arcs, the ramer's neon wing edges and dash afterimages) and smoke/fire battle damage at low HP
 - **Six backgrounds**: deep-space nebula / moonlit ocean / neon city / lava rifts / arctic ice / asteroid belt — every boss you defeat warps you to the next one (speed lines + cross-fade), looping onward
+- **Two switchable art styles**: "Detailed" (default — the ships and six backgrounds above) and "Simple" (the game's original look: flat triangle ships, dot cockpits, a single starfield, re-rendered crisply) — switch instantly with the button on the title / pause screen or the `V` key; the choice is remembered. Gameplay, hitboxes and balance are identical in both
 - **Juicy effects**: shockwaves, sparks, spinning debris and smoke; a WARNING banner when a boss arrives; the boss bar has a damage-lag trail and phase ticks
 - **Fair dual control**: keyboard and mouse/touch move at the same capped speed; the player's hitbox is a tiny "core" far smaller than the ship, so wing/nose grazes don't kill you
 - **5-level firepower**: single → twin → 3-way → 4-way spread → 5-way wide spread; power decays over time to keep pickups meaningful
@@ -46,7 +47,7 @@ A two-player co-op fork of the single-player game (the game logic in `two-player
 - **Combo scoring**: chain kills within 1.8s for up to ×3 kill score; resets when hit, bomb kills count too; the results screen shows kills / max combo / grazes / run time
 - **Graze scoring**: enemy shots grazing your hull (the ring outside the hitbox core) score points, even while shielded; every 30 grazes awards a bomb (bonus score if fully stocked), shown as a cyan arc around the bomb button
 - **Persistent high score**: saved in `localStorage` with a "new record" callout
-- **Pause / mute**: `P` to pause, `M` to mute
+- **Pause / mute**: `P` to pause, `M` to mute, `V` to switch art style
 - **Responsive**: adapts to desktop and mobile with multi-touch support
 
 ---
@@ -79,6 +80,7 @@ python3 -m http.server 8000
 | Bomb 💣 | `Space` / `X` | **Left-click anywhere** | Second finger tap anywhere / tap the bottom-right button |
 | Pause ⏸ | `P` / `Esc` | `P` / `Esc` | — |
 | Mute 🔇 | `M` | `M` | — |
+| Switch art style 🎨 | `V` | Click the button on the title / pause screen | Tap the button on the title screen |
 | Start / Restart | Any key | Click | Tap |
 
 Design note: **movement and bombing are decoupled** — on mouse ("move = position, left-click = bomb") and on touch ("first finger = position, second finger = bomb"), so releasing a bomb never interrupts your movement.

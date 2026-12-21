@@ -504,6 +504,37 @@
   let warp = [];       // 切换瞬间冲屏而过的速度线
   let VIG = null;      // 暗角图层
 
+  // ---- 简约画风（最初版）的背景：一道夜空渐变 + 130 颗三层视差的星星，全程不换景 ----
+  // 画风由 game.js 按用户设置经 BG.setStyle() 注入。星星用固定种子的伪随机数摆放（不消耗 Math.random：
+  // 游戏逻辑的随机流不因画风而变），首次用到时生成；切回精致画风时当前主题惰性重建
+  let style = 'modern', STARS = null, SKY = null;
+  function setStyle(s) {
+    s = s === 'classic' ? 'classic' : 'modern';
+    if (s === style) return;
+    style = s;
+    releaseBackground();
+  }
+  function classicStars() {
+    if (STARS) return STARS;
+    let seed = 20260926; // 最初版最后一个提交（9213469）的日期当种子
+    const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+    STARS = Array.from({ length: 130 }, () => { // 速度（像素/帧）、大小、亮度同最初版
+      const layer = (rnd() * 3) | 0;
+      return { x: rnd() * W, y: rnd() * H, v: 0.3 + layer * 0.7, r: (1 + layer * 0.7) / 2, a: 0.25 + layer * 0.25, tw: rnd() < 0.18 ? 2 + rnd() * 4 : 0, ph: rnd() * Math.PI * 2 };
+    });
+    return STARS;
+  }
+  function drawClassicSky(time) {
+    if (!SKY) { SKY = ctx.createLinearGradient(0, 0, 0, H); SKY.addColorStop(0, '#0a0e27'); SKY.addColorStop(1, '#02030a'); }
+    ctx.fillStyle = SKY; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#ffffff';
+    for (const s of classicStars()) { // 少数星星会闪（纯表现，按时间戳算，暂停安全）
+      ctx.globalAlpha = s.tw ? s.a * (0.55 + 0.45 * Math.sin(time * 0.001 * s.tw + s.ph)) : s.a;
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
   // 取主题并按需构建（惰性）；每次重新构建换随机种子 → 重访同一主题时地形 / 岛屿也是新的
   function bgTheme(i) {
     const t = BACKGROUNDS[i];
@@ -524,9 +555,10 @@
   }
   function nextBgIndex() { return (bgIndex + 1) % BACKGROUNDS.length; }
   // 趁 Boss 登场预生成下一套背景的图层，击败后切换零卡顿
-  function prebuildBackground() { bgTheme(nextBgIndex()); }
+  function prebuildBackground() { if (style !== 'classic') bgTheme(nextBgIndex()); } // 简约画风不换景，不必预生成
   // 击败 Boss 后推进到下一套背景：旧背景保留做交叉淡出，淡入完成后释放
   function switchBackground() {
+    if (style === 'classic') { bgIndex = nextBgIndex(); return; } // 简约画风只有一片星空：序号照常推进，但不换景、不飘字
     bgPrev = bgTheme(bgIndex);
     bgIndex = nextBgIndex();
     bgTheme(bgIndex);
@@ -535,6 +567,7 @@
     floatText(W / 2, H / 2 - 36, '进入新空域 · ' + BACKGROUNDS[bgIndex].name, '#9fd0ff');
   }
   function resetBackground() {
+    if (style === 'classic') { bgPrev = null; warp = []; bgIndex = 0; bgFade = 1; return; }
     if (bgPrev) dropTheme(bgPrev);
     if (bgIndex !== 0) dropTheme(BACKGROUNDS[bgIndex]); // 上一局停留的主题不再需要
     bgPrev = null; warp = [];
@@ -543,6 +576,10 @@
   }
 
   function updateBackground(dt, time) {
+    if (style === 'classic') { // 简约画风：只有星星在下落
+      for (const s of classicStars()) { s.y += s.v * dt; if (s.y > H) s.y -= H; }
+      return;
+    }
     bgScroll += dt;
     const cur = bgTheme(bgIndex);
     cur.update(cur, dt, time);
@@ -561,6 +598,7 @@
     ctx.globalAlpha = 1;
   }
   function drawBackground(time) {
+    if (style === 'classic') { drawClassicSky(time); return; }
     const ease = bgFade * bgFade * (3 - 2 * bgFade); // 平滑淡入曲线
     if (bgPrev) drawTheme(bgPrev, time, 1);
     drawTheme(bgTheme(bgIndex), time, bgPrev ? ease : 1);
@@ -594,6 +632,7 @@
 
   // ---- 对外接口（game.js 只经由这里取用）----
   // updateBackground / drawBackground 每帧调用；switchBackground 击败 Boss 后调用；
-  // resetBackground 每局开始调用；prebuildBackground 在 Boss 登场时预生成下一套；releaseBackground 见上
-  window.BG = { init, updateBackground, drawBackground, switchBackground, resetBackground, prebuildBackground, releaseBackground };
+  // resetBackground 每局开始调用；prebuildBackground 在 Boss 登场时预生成下一套；releaseBackground 见上；
+  // setStyle 由 game.js 在画风设置变化时调用（'modern' / 'classic'）
+  window.BG = { init, updateBackground, drawBackground, switchBackground, resetBackground, prebuildBackground, releaseBackground, setStyle };
 })();
