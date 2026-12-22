@@ -526,11 +526,14 @@
     if (id === style) return;
     style = id;
     releaseBackground();
+    // 各画风的背景套数不同：背景序号要落回新画风的范围内。否则在精致 / 像素画风下击败过 Boss（序号 ≥ 1）
+    // 之后切到只有一片景的画风，下一帧就取不到主题、每帧都抛错——主循环一抛错就停了，表现为僵死
+    bgIndex %= bgDef().themes.length;
   }
 
   // 取主题并按需构建（惰性）；内建主题每次重新构建换随机种子 → 重访同一主题时地形 / 岛屿也是新的
   function bgTheme(i) {
-    const t = bgDef().themes[i];
+    const list = bgDef().themes, t = list[((i % list.length) + list.length) % list.length]; // 序号越界时绕回（套数随画风变）
     if (!t.built) {
       if (bgDef().reseed) t.seed = (Math.random() * 1e6) | 0;
       beginGroup();
