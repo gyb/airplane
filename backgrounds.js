@@ -567,7 +567,7 @@
   }
   function resetBackground() {
     if (bgPrev) dropTheme(bgPrev);
-    if (bgIndex !== 0) dropTheme(BACKGROUNDS[bgIndex]); // 上一局停留的主题不再需要
+    if (bgIndex !== 0) dropTheme(bgDef().themes[bgIndex]); // 上一局停留的主题不再需要（按当前画风的主题表取：画风包的套数与内建的不同）
     bgPrev = null; warp = [];
     bgIndex = 0; bgFade = 1;
     bgTheme(0);
