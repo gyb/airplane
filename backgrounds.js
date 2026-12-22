@@ -503,6 +503,7 @@
   let bgFade = 1;      // 新背景淡入进度 0→1（帧累计 → 暂停安全）
   let bgScroll = 0;    // 背景卷动距离（像素 / 帧累计）
   let warp = [];       // 切换瞬间冲屏而过的速度线
+  let warpRnd = Math.random; // 速度线用的随机数（随画风定，见 switchBackground）
   let VIG = null;      // 暗角图层
 
   // ---- 画风包的背景 ----
@@ -556,7 +557,9 @@
     bgIndex = nextBgIndex();
     bgTheme(bgIndex);
     bgFade = 0;
-    warp = Array.from({ length: 22 }, () => ({ x: Math.random() * W, y: Math.random() * H, v: 14 + Math.random() * 16, l: 60 + Math.random() * 120, a: 0.25 + Math.random() * 0.5 }));
+    // 速度线：精致画风照旧取 Math.random（保持既有行为）；画风包的背景不去动游戏随机流，改用固定种子的伪随机数
+    warpRnd = def.reseed ? Math.random : seeded(917);
+    warp = Array.from({ length: 22 }, () => ({ x: warpRnd() * W, y: warpRnd() * H, v: 14 + warpRnd() * 16, l: 60 + warpRnd() * 120, a: 0.25 + warpRnd() * 0.5 }));
     floatText(W / 2, H / 2 - 36, '进入新空域 · ' + def.themes[bgIndex].name, '#9fd0ff');
   }
   function resetBackground() {
@@ -575,7 +578,7 @@
     if (bgFade < 1) { // 交叉淡入中：旧背景继续滚动，速度线冲屏
       bgFade = Math.min(1, bgFade + dt / CONFIG.background.fadeFrames);
       bgPrev.update(bgPrev, dt, time);
-      for (const w of warp) { w.y += w.v * dt; if (w.y > H + w.l) w.y = -w.l - Math.random() * 200; }
+      for (const w of warp) { w.y += w.v * dt; if (w.y > H + w.l) w.y = -w.l - warpRnd() * 200; }
     } else {
       dropTheme(bgPrev); bgPrev = null; warp = [];
     }

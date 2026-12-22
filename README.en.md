@@ -32,7 +32,7 @@ A two-player co-op fork of the single-player game (the game logic in `two-player
 - **Pure canvas drawing**: every visual is drawn with Canvas paths and pre-rendered as sprites — zero image assets; rendered at the actual on-screen resolution so it stays crisp on high-DPI screens and enlarged windows
 - **Detailed ships**: the player ship, 5 enemy types and 3 bosses are fully redrawn — layered armor, canopy highlights, engine flames, nav lights; bosses add live parts (the flagship's chasing strip lights and muzzle flashes, the ring fortress's counter-rotating armor rings and arcs, the ramer's neon wing edges and dash afterimages) and smoke/fire battle damage at low HP
 - **Six backgrounds**: deep-space nebula / moonlit ocean / neon city / lava rifts / arctic ice / asteroid belt — every boss you defeat warps you to the next one (speed lines + cross-fade), looping onward
-- **Two switchable art styles**: "Detailed" (default — the ships and six backgrounds above) and "Simple" (the game's original look: flat triangle ships, dot cockpits, a single starfield, re-rendered crisply) — switch instantly with the button on the title / pause screen or the `V` key; the choice is remembered. Gameplay, hitboxes and balance are identical in both
+- **Several switchable art styles**: "Detailed" (default — the ships and six backgrounds above), "Simple" (the game's original look: flat triangle ships, dot cockpits, a single starfield, re-rendered crisply) and "Pixel Retro" (240×360 arcade pixel art: auto-outlined ships, dithered nebulae, six colour schemes) — pick a tile in the style bar on the title / pause screen or press `V` to cycle; the choice is remembered. Gameplay, hitboxes and balance are identical in every style
 - **Juicy effects**: shockwaves, sparks, spinning debris and smoke; a WARNING banner when a boss arrives; the boss bar has a damage-lag trail and phase ticks
 - **Fair dual control**: keyboard and mouse/touch move at the same capped speed; the player's hitbox is a tiny "core" far smaller than the ship, so wing/nose grazes don't kill you
 - **5-level firepower**: single → twin → 3-way → 4-way spread → 5-way wide spread; power decays over time to keep pickups meaningful
@@ -47,7 +47,7 @@ A two-player co-op fork of the single-player game (the game logic in `two-player
 - **Combo scoring**: chain kills within 1.8s for up to ×3 kill score; resets when hit, bomb kills count too; the results screen shows kills / max combo / grazes / run time
 - **Graze scoring**: enemy shots grazing your hull (the ring outside the hitbox core) score points, even while shielded; every 30 grazes awards a bomb (bonus score if fully stocked), shown as a cyan arc around the bomb button
 - **Persistent high score**: saved in `localStorage` with a "new record" callout
-- **Pause / mute**: `P` to pause, `M` to mute, `V` to switch art style
+- **Pause / mute**: `P` to pause, `M` to mute, `V` to cycle art styles
 - **Responsive**: adapts to desktop and mobile with multi-touch support
 
 ---
@@ -80,7 +80,7 @@ python3 -m http.server 8000
 | Bomb 💣 | `Space` / `X` | **Left-click anywhere** | Second finger tap anywhere / tap the bottom-right button |
 | Pause ⏸ | `P` / `Esc` | `P` / `Esc` | — |
 | Mute 🔇 | `M` | `M` | — |
-| Switch art style 🎨 | `V` | Click the button on the title / pause screen | Tap the button on the title screen |
+| Switch art style 🎨 | `V` | Click a tile in the style bar on the title / pause screen | Tap a tile in the style bar on the title screen |
 | Start / Restart | Any key | Click | Tap |
 
 Design note: **movement and bombing are decoupled** — on mouse ("move = position, left-click = bomb") and on touch ("first finger = position, second finger = bomb"), so releasing a bomb never interrupts your movement.
@@ -121,7 +121,8 @@ airplane/
 ├── gfx.js          # drawing helpers + pre-rendered sprites + ship / bullet / pickup art
 ├── backgrounds.js  # the 6 background themes and switching
 ├── styles/         # art-style packs, one file per style ("Detailed" is built in and not here)
-│   └── classic.js  # "Simple" — the game's original look
+│   ├── classic.js  # "Simple" — the game's original look
+│   └── pixel.js    # "Pixel Retro" — 240×360 arcade pixel art
 ├── game.js         # game logic, entities, HUD
 └── two-player/     # two-player mode (independent logic; drawing shared from ../gfx.js, ../backgrounds.js and ../styles)
     ├── index.html
