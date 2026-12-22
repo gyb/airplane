@@ -1950,7 +1950,7 @@
       for (const eb of enemyBullets) eb.draw();
       for (const pu of powerups) pu.draw(time);
       for (const e of enemies) e.draw(time);
-      if (boss) boss.draw();
+      if (boss) boss.draw(time); // 时间戳要传进去：Boss 的喷焰 / 炮口闪光 / 舷灯 / 战损起火 / 炮位充能光全靠它逐帧变化
       for (const p of players) p.draw(time);
     }
 
