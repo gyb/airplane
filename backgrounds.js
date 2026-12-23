@@ -85,7 +85,7 @@
 
   // ---- 1. 深空星云：絮状星云天幕（极慢漂移）+ 三层视差星光 + 偶发流星 ----
   function buildNebula(t) {
-    const R = seeded((Math.random() * 1e9) | 0), L = t.layers = {}, th = 1440;
+    const R = seeded(t.layoutSeed), L = t.layers = {}, th = 1440;
     L.base = makeLayer(W, H, (c) => { // 静止的天幕底色
       const g = c.createLinearGradient(0, 0, 0, H);
       g.addColorStop(0, '#0a0e27'); g.addColorStop(1, '#02030a');
@@ -162,7 +162,7 @@
     });
   }
   function buildOcean(t) {
-    const R = seeded((Math.random() * 1e9) | 0), L = t.layers = {};
+    const R = seeded(t.layoutSeed), L = t.layers = {};
     const wave = (c, h, n, x0, spread, col, a0, a1, len) => { // 短弧波纹（上下补画 → 无缝）
       c.strokeStyle = col; c.lineCap = 'round';
       for (let i = 0; i < n; i++) {
@@ -217,7 +217,7 @@
 
   // ---- 3. 霓虹都市：俯瞰夜之城——街区网格 + 2.5D 楼顶 + 霓虹招牌与街灯 + 紫雾 + 空中车流 + 雨 ----
   function buildCity(t) {
-    const R = seeded((Math.random() * 1e9) | 0), L = t.layers = {};
+    const R = seeded(t.layoutSeed), L = t.layers = {};
     const GX = 80, GY = 96, TH = GY * 12; // 街区间隔（横向 / 纵向）；图层高取纵向周期的整数倍 → 上下无缝
     const ROOFS = ['#111426', '#151830', '#0f1226', '#171a30'], NEON = ['#ff4fd8', '#4ff0ff', '#ffb84f', '#8a6bff'];
     L.city = makeLayer(W, TH, (c) => {
@@ -294,7 +294,7 @@
 
   // ---- 4. 熔岩裂谷：玄武岩板块 + 蜿蜒的熔岩河（明暗呼吸）+ 飞舞的火星 ----
   function buildVolcano(t) {
-    const R = seeded((Math.random() * 1e9) | 0), L = t.layers = {}, TH = 1152;
+    const R = seeded(t.layoutSeed), L = t.layers = {}, TH = 1152;
     // 熔岩河中线：y 的周期函数（周期 = 图层高）→ 上下无缝
     const X0 = 150 + R() * 180, A1 = 60 + R() * 40, A2 = 22 + R() * 14, F1 = 2 + ((R() * 2) | 0), F2 = 5 + ((R() * 3) | 0), P1 = R() * 6.28, P2 = R() * 6.28;
     const riverX = (y) => X0 + A1 * Math.sin(Math.PI * 2 * F1 * y / TH + P1) + A2 * Math.sin(Math.PI * 2 * F2 * y / TH + P2);
@@ -390,7 +390,7 @@
     });
   }
   function buildArctic(t) {
-    const R = seeded((Math.random() * 1e9) | 0), L = t.layers = {};
+    const R = seeded(t.layoutSeed), L = t.layers = {};
     L.water = makeLayer(W, 960, (c) => {
       c.fillStyle = '#05161d'; c.fillRect(0, 0, W, 960);
       for (let i = 0; i < 24; i++) { // 深浅相间的水色
@@ -455,7 +455,7 @@
     });
   }
   function buildAsteroid(t) {
-    const R = seeded((Math.random() * 1e9) | 0), L = t.layers = {};
+    const R = seeded(t.layoutSeed), L = t.layers = {};
     L.base = makeLayer(W, H, (c) => {
       const g = c.createLinearGradient(0, 0, 0, H);
       g.addColorStop(0, '#0d0716'); g.addColorStop(1, '#030206');
@@ -498,7 +498,10 @@
     { key: 'arctic',   name: '极地冰海', build: buildArctic,   update: updateArctic,   draw: drawArctic },
     { key: 'asteroid', name: '小行星带', build: buildAsteroid, update: updateAsteroid, draw: drawAsteroid }
   ];
-  let bgIndex = 0;     // 当前背景序号：每击败一个 Boss 推进一套（循环）
+  // 空域进度：每击败一个 Boss +1，重开一局归零。不按画风的套数取模——各画风的套数不同（内建六套、简约只有一片），
+  // 取过模再经套数少的画风切回来，进度就丢了、找不回原来那片景；取主题时才按当前画风的套数绕回（themeAt）
+  let bgStep = 0;
+  let bgVisit = 0;     // 到访序号：每推进一片 / 重开一局 +1。内建主题靠它认出"新的一次到访"（见 bgTheme）
   let bgPrev = null;   // 淡出中的上一套（切换期间两套同画）
   let bgFade = 1;      // 新背景淡入进度 0→1（帧累计 → 暂停安全）
   let bgScroll = 0;    // 背景卷动距离（像素 / 帧累计）
@@ -509,33 +512,40 @@
   // ---- 画风包的背景 ----
   // 精致画风的六套主题（BACKGROUNDS）是内建的；其余画风（经 styles/*.js 登记）各带一套主题表，与内建主题同一套接口：
   //   themes = [{ name, build(t), update(t, dt, time), draw(t, time, A) }]（t 是主题对象，构建结果挂在 t 上，释放时 t.layers 置空）
-  //   cycle = false：全程只有一片景——序号照常推进，但不换景、不飘「进入新空域」、不预生成
+  //   cycle = false：全程只有一片景——进度照常推进，但不换景、不飘「进入新空域」、不预生成
   //   vignette = false：不压暗角（像素类画风不叠平滑渐变）
   const PACK_BGS = {};
   function addStyle(id, bg) {
     if (PACK_BGS[id]) throw new Error('背景重复登记：' + id);
     PACK_BGS[id] = bg;
   }
-  // reseed：每次重新构建换一个随机种子（取一次 Math.random）——只有内建主题这么做，画风包的背景须自带固定种子的随机数，
+  // reseed：每次到访换随机种子（取两次 Math.random，见 bgTheme）——只有内建主题这么做，画风包的背景须自带固定种子的随机数，
   // 不去动游戏逻辑的随机流
   const bgDef = () => PACK_BGS[style] || { themes: BACKGROUNDS, cycle: true, vignette: true, reseed: true };
-  // 画风由 game.js 按用户设置经 BG.setStyle() 注入；未登记的 id 落回 'modern'。切换时释放全部主题图层，新画风下次绘制时重建
+  // 画风由 game.js 按用户设置经 BG.setStyle() 注入；未登记的 id 落回 'modern'。切换时释放全部主题图层，新画风下次绘制时重建。
+  // 空域进度原样留着：新画风按自己的套数绕回，切走再切回来还是原来那片景
   let style = 'modern';
   function setStyle(id) {
     id = PACK_BGS[id] ? id : 'modern';
     if (id === style) return;
     style = id;
     releaseBackground();
-    // 各画风的背景套数不同：背景序号要落回新画风的范围内。否则在精致 / 像素画风下击败过 Boss（序号 ≥ 1）
-    // 之后切到只有一片景的画风，下一帧就取不到主题、每帧都抛错——主循环一抛错就停了，表现为僵死
-    bgIndex %= bgDef().themes.length;
   }
 
-  // 取主题并按需构建（惰性）；内建主题每次重新构建换随机种子 → 重访同一主题时地形 / 岛屿也是新的
-  function bgTheme(i) {
-    const list = bgDef().themes, t = list[((i % list.length) + list.length) % list.length]; // 序号越界时绕回（套数随画风变）
+  // 进度 → 当前画风的主题。一律在这里按套数绕回：套数随画风变，直接拿进度当下标会取不到主题、每帧都抛错——
+  // 主循环一抛错就停，表现为僵死
+  const themeAt = (step) => { const list = bgDef().themes; return list[step % list.length]; };
+  // 取主题并按需构建（惰性）。内建主题每次到访换随机种子 → 重访同一主题时地形 / 岛屿也是新的；同一趟里把图层释放后重建
+  // （切换画风 / 显示精度变化）则沿用原种子，切走再切回来还是原来那片景。预生成的下一套算下一次到访
+  function bgTheme(step) {
+    const t = themeAt(step), visit = t === themeAt(bgStep) ? bgVisit : bgVisit + 1;
+    if (bgDef().reseed && t.visit !== visit) { // 新的一次到访：记下序号，换种子（还没构建的才换——已构建的照旧沿用）
+      // seed 用在精灵缓存的键上，layoutSeed 用在图层与漂移物的布局上。两次取值的先后与次数不要动：动了就跟旧版的随机流错位，
+      // 逐帧比对全成了假差异
+      if (!t.built) { t.seed = (Math.random() * 1e6) | 0; t.layoutSeed = (Math.random() * 1e9) | 0; }
+      t.visit = visit;
+    }
     if (!t.built) {
-      if (bgDef().reseed) t.seed = (Math.random() * 1e6) | 0;
       beginGroup();
       t.build(t);
       t.keys = endGroup();
@@ -549,33 +559,33 @@
     dropGroup(t.keys);
     t.layers = null; t.built = false;
   }
-  function nextBgIndex() { return (bgIndex + 1) % bgDef().themes.length; }
   // 趁 Boss 登场预生成下一套背景的图层，击败后切换零卡顿
-  function prebuildBackground() { if (bgDef().cycle) bgTheme(nextBgIndex()); } // 不换景的画风不必预生成
+  function prebuildBackground() { if (bgDef().cycle) bgTheme(bgStep + 1); } // 不换景的画风不必预生成
   // 击败 Boss 后推进到下一套背景：旧背景保留做交叉淡出，淡入完成后释放
   function switchBackground() {
     const def = bgDef();
-    if (!def.cycle) { bgIndex = nextBgIndex(); return; } // 不换景的画风：序号照常推进，但不换景、不飘字
-    bgPrev = bgTheme(bgIndex);
-    bgIndex = nextBgIndex();
-    bgTheme(bgIndex);
+    if (!def.cycle) { bgStep++; bgVisit++; return; } // 不换景的画风：进度照常推进，但不换景、不飘字
+    bgPrev = bgTheme(bgStep);
+    bgStep++; bgVisit++;
+    const cur = bgTheme(bgStep);
     bgFade = 0;
     // 速度线：精致画风照旧取 Math.random（保持既有行为）；画风包的背景不去动游戏随机流，改用固定种子的伪随机数
     warpRnd = def.reseed ? Math.random : seeded(917);
     warp = Array.from({ length: 22 }, () => ({ x: warpRnd() * W, y: warpRnd() * H, v: 14 + warpRnd() * 16, l: 60 + warpRnd() * 120, a: 0.25 + warpRnd() * 0.5 }));
-    floatText(W / 2, H / 2 - 36, '进入新空域 · ' + def.themes[bgIndex].name, '#9fd0ff');
+    floatText(W / 2, H / 2 - 36, '进入新空域 · ' + cur.name, '#9fd0ff');
   }
   function resetBackground() {
+    const cur = themeAt(bgStep);
     if (bgPrev) dropTheme(bgPrev);
-    if (bgIndex !== 0) dropTheme(bgDef().themes[bgIndex]); // 上一局停留的主题不再需要（按当前画风的主题表取：画风包的套数与内建的不同）
+    if (cur !== themeAt(0)) dropTheme(cur); // 上一局停留的主题不再需要（按当前画风的主题表取：画风包的套数与内建的不同）
     bgPrev = null; warp = [];
-    bgIndex = 0; bgFade = 1;
+    bgStep = 0; bgVisit++; bgFade = 1;
     bgTheme(0);
   }
 
   function updateBackground(dt, time) {
     bgScroll += dt;
-    const cur = bgTheme(bgIndex);
+    const cur = bgTheme(bgStep);
     cur.update(cur, dt, time);
     if (!bgPrev) return;
     if (bgFade < 1) { // 交叉淡入中：旧背景继续滚动，速度线冲屏
@@ -595,7 +605,7 @@
     const def = bgDef();
     const ease = bgFade * bgFade * (3 - 2 * bgFade); // 平滑淡入曲线
     if (bgPrev) drawTheme(bgPrev, time, 1);
-    drawTheme(bgTheme(bgIndex), time, bgPrev ? ease : 1);
+    drawTheme(bgTheme(bgStep), time, bgPrev ? ease : 1);
     if (bgPrev && ease < 0.65) { // 速度线：切换前半段掠过，营造跃迁感
       const k = Math.sin(Math.PI * ease / 0.65);
       ctx.strokeStyle = '#cfe6ff';
