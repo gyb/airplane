@@ -207,10 +207,12 @@
     painter(c);
     return { cv, w, h };
   }
-  // 纵向循环卷动：offset 为已卷动像素，吸附到设备像素（细线不发虚、不抖动）
+  // 纵向循环卷动：offset 为已卷动像素，吸附到设备像素（细线不发虚、不抖动）。offset 越大图层越往下走——与云、船、敌弹
+  // 同一个方向（飞机朝画面上方飞，地面从脚下向后退）。2026-12-24 之前这里的符号是反的：整层的地面在往上卷，
+  // 只有岛屿、云这些逐帧累加的漂移物在往下走——静态截图看不出来，逐帧截图比对才暴露
   function scrollLayer(l, offset) {
     const th = l.h;
-    let y = -((((offset % th) + th) % th) * DPR | 0) / DPR;
+    let y = ((((offset % th) + th) % th) * DPR | 0) / DPR - th; // 图层顶边 = 卷动量 − 一个图层高（落在 (−图层高, 0] 里）
     for (; y < H; y += th) ctx.drawImage(l.cv, 0, y, l.w, l.h);
   }
   // 以 (x,y) 为中心按缩放 k 画精灵
