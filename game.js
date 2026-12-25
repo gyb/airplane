@@ -1028,9 +1028,12 @@
       // 双发喷焰（持续抖动，侧移时略收短 = 推力转向）
       const flick = Math.sin(time * 0.11) * 1.6 + Math.sin(time * 0.037) * 1.2;
       const len = 10 + flick - Math.abs(this.lean) * 2.5;
+      const pfx = GFX.playerFx; // 画风包在机身上逐帧画的小部件（螺旋桨 / 排气的烟）：机身之下、之上各画一次；没有的画风为 null
+      if (pfx) pfx(this, time, 0);
       flame(jets[0][0], jets[0][1], len, 5.2, '#4aa3ff');
       flame(jets[1][0], jets[1][1], len + Math.sin(time * 0.09 + 2) * 1.3, 5.2, '#4aa3ff');
       blit(playerSprite(), 0, 0);
+      if (pfx) pfx(this, time, 1);
       // 航行灯：左红右绿交替闪烁
       const blink = Math.floor(time / 420) % 2 === 0, light = GFX.playerLights[blink ? 0 : 1];
       drawGlow(blink ? '#ff4d4d' : '#4dff88', light[0], light[1], 6, 0.85);
@@ -2150,9 +2153,12 @@
     ctx.translate(W / 2, H / 2 - 182);
     const k = GFX.crisp ? 2 : 2.1; // 像素类画风：放大倍数取整数才清晰
     ctx.scale(k, k);
+    const pfx = GFX.playerFx; // 同上：机身之下、之上各一次
+    if (pfx) pfx(player, time, 0);
     flame(jets[0][0], jets[0][1], 12 + Math.sin(time * 0.11) * 1.6, 5.2, '#4aa3ff');
     flame(jets[1][0], jets[1][1], 12 + Math.sin(time * 0.09 + 2) * 1.6, 5.2, '#4aa3ff');
     ctx.drawImage(s.cv, -s.w / 2, -s.h / 2, s.w, s.h);
+    if (pfx) pfx(player, time, 1);
     ctx.restore();
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';

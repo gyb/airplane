@@ -29,6 +29,8 @@
   //     造型表    ENEMY_ART（paint(c, d) + jets 喷口 [x, y, 焰宽]，可带 fx(e, time) 画逐帧的小部件）/ BOSS_ART（boom / hurt / draw(b, time)）
   //     画法      flame(...) / glow(x, y, r, hex, alpha)（= drawGlow）/ bossCore(...) / particle(p, life) / grazeRing(x, y, r, f)
   //     几何      playerJets [[x, y] × 2] / playerLights [[x, y] × 2]（喷口、航行灯的位置；缺省是精致画风的机身）
+  //     逐帧部件  playerFx(e, time, over)（玩家机身上逐帧画的小部件，在玩家机的局部坐标系里：over=0 画在机身之下（如排气管的烟），
+  //               over=1 画在机身之上（如螺旋桨）。e 是玩家实体（包只应读它的涂装 e.skin）；双人版标题页放大展示时传 { skin }）
   //     生命周期  init(deps)（game.js 注入画布 / 尺寸 / 配置 / 类型表时转交）/ invalidate()（绘制缩放变化、缓存作废时）
   //     开关      grid（> 0 = 像素类画风：精灵对齐到 grid 逻辑像素的格子上，并关掉会糊掉像素的缩放 / 斜切 / 自转）
   //               hoverCore / optionRing（悬浮炮红核、僚机陀螺环是否仍由 game.js 画）/ grazeSparks（擦弹是否出火花）
@@ -735,6 +737,7 @@
     get crisp() { return grid() > 0; }, // 像素类画风：game.js 据此关掉会糊掉像素的缩放 / 斜切 / 自转
     get playerJets() { return (pack() && pack().playerJets) || PLAYER_JETS; },
     get playerLights() { return (pack() && pack().playerLights) || PLAYER_LIGHTS; },
+    get playerFx() { return (pack() && pack().playerFx) || null; }, // 玩家机的逐帧小部件（螺旋桨 / 排气）；null = 没有
     get hoverCore() { return !(pack() && pack().hoverCore === false); },
     get optionRing() { return !(pack() && pack().optionRing === false); },
     get grazeSparks() { return !(pack() && pack().grazeSparks === false); },
